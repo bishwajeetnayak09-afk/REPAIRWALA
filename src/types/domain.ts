@@ -37,6 +37,7 @@ export interface ShopProfile {
   planExpiresAt: string | null;
   planValidUntil: string | null;
   welcomeCodeUsed: boolean;
+  hasSuccessfulPayment: boolean;
   dpdpConsentAt: string;
   nextJobNumber: number;
   createdAt: string;
@@ -62,6 +63,7 @@ export interface JobCard {
   deliveryDate: string;
   dpdpConsent: true;
   dpdpConsentAt: string;
+  customerDataDeletedAt: string | null;
   notes: string;
   createdAt: string;
   updatedAt: string;
@@ -70,15 +72,18 @@ export interface JobCard {
 export interface PublicTrackingResult {
   jobCode: string;
   shopName: string;
-  itemType: ItemCategory;
+  itemType: ItemCategory | null;
   itemModel: string;
+  problem?: string | null;
   status: JobStatus;
   deliveryDate: string;
-  estimatedCost: number;
+  estimatedCost: number | null;
   finalCost: number | null;
-  advancePaid: number;
-  balanceAmount: number;
-  updatedAt: string;
+  advancePaid: number | null;
+  balanceAmount: number | null;
+  customerDataDeletedAt?: string | null;
+  createdAt?: string | null;
+  updatedAt: string | null;
 }
 
 export interface CreateJobInput {

@@ -12,6 +12,7 @@ interface WelcomeCodeSectionProps {
     plan: PlanTier,
     planExpiresAt: string | null,
     welcomeCodeUsed?: boolean,
+    hasSuccessfulPayment?: boolean,
   ) => void;
   onActivated?: () => void;
   compact?: boolean;
@@ -90,7 +91,12 @@ export const WelcomeCodeSection: React.FC<WelcomeCodeSectionProps> = ({
       // Refresh shop/plan state using the exact same method used after successful Razorpay payment
       const freshPlan = await refetchShopPlanStatus(shop.id);
       if (freshPlan && onPlanSynced) {
-        onPlanSynced(freshPlan.plan, freshPlan.planExpiresAt, freshPlan.welcomeCodeUsed);
+        onPlanSynced(
+          freshPlan.plan,
+          freshPlan.planExpiresAt,
+          freshPlan.welcomeCodeUsed,
+          freshPlan.hasSuccessfulPayment,
+        );
       }
       if (onRefreshShop) {
         void onRefreshShop();

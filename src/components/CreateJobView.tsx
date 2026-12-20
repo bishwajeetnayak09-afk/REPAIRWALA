@@ -9,6 +9,7 @@ import {
 import {
   calculateJobBilling,
   evaluateMonthlyJobLimit,
+  evaluateProOfferPricing,
   formatINR,
   formatJobCode,
   validateUploadMetadata,
@@ -160,7 +161,7 @@ export const CreateJobView: React.FC<CreateJobViewProps> = ({
             onClick={onOpenProModal}
             className="min-h-[40px] rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-4 text-xs sm:text-sm font-semibold text-white whitespace-nowrap cursor-pointer"
           >
-            Pro lo
+            {evaluateProOfferPricing(shop.hasSuccessfulPayment).buttonLabel}
           </button>
         </div>
       )}

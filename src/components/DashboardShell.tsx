@@ -26,7 +26,9 @@ import {
   computeDashboardStats,
   countJobsInCalendarMonth,
   evaluateMonthlyJobLimit,
+  evaluateProOfferPricing,
   formatINR,
+  isJobAnonymized,
 } from '../utils/security';
 import { computeNextJobNo } from '../lib/repository';
 import { TiltCard } from './TiltCard';
@@ -45,9 +47,21 @@ interface DashboardShellProps {
     jobId: string,
     updates: { status?: JobStatus; finalCost?: number | null; advancePaid?: number; notes?: string },
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
-  onDeleteJob: (jobId: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onAddDeliveredPayment: (
+    jobId: string,
+    addAmount: number,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onDeleteJob: (
+    jobId: string,
+    confirmPhrase: string,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
   onRefreshShop: () => Promise<ShopProfile | null>;
-  onPlanSynced: (plan: PlanTier, planExpiresAt: string | null, welcomeCodeUsed?: boolean) => void;
+  onPlanSynced: (
+    plan: PlanTier,
+    planExpiresAt: string | null,
+    welcomeCodeUsed?: boolean,
+    hasSuccessfulPayment?: boolean,
+  ) => void;
   onShopUpdated: (shop: ShopProfile) => void;
   onJobsCleared: () => void;
   onLogout: () => void;
@@ -62,6 +76,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   onNavigate,
   onCreateJob,
   onUpdateJob,
+  onAddDeliveredPayment,
   onDeleteJob,
   onRefreshShop,
   onPlanSynced,
@@ -87,6 +102,10 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
       ),
     [shop.plan, shop.planExpiresAt, monthlyJobCount],
   );
+  const proPricing = useMemo(
+    () => evaluateProOfferPricing(shop.hasSuccessfulPayment),
+    [shop.hasSuccessfulPayment],
+  );
 
   const selectedJob = useMemo(
     () => (selectedJobId ? jobs.find((j) => j.id === selectedJobId) ?? null : null),
@@ -102,7 +121,8 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
         job.customerName.toLowerCase().includes(q) ||
         job.customerPhone.includes(q) ||
         job.jobCode.toLowerCase().includes(q) ||
-        job.itemType.toLowerCase().includes(q)
+        job.itemType.toLowerCase().includes(q) ||
+        (isJobAnonymized(job) && 'customer data deleted'.includes(q))
       );
     });
   }, [jobs, searchQuery, statusFilter]);
@@ -211,7 +231,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               onClick={() => setShowProModal(true)}
               className="w-full min-h-[38px] rounded-xl bg-gradient-to-r from-violet-600/85 to-blue-600/85 hover:from-violet-500 hover:to-blue-500 px-3 text-xs font-semibold text-white transition cursor-pointer"
             >
-              Pro lo · ₹49 1st mo
+              {proPricing.isRenewal ? 'Renew Pro ₹99' : 'Pro lo · ₹49 1st mo'}
             </button>
           )}
           <button
@@ -249,11 +269,8 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               job={selectedJob}
               onBack={() => setSelectedJobId(null)}
               onUpdate={onUpdateJob}
-              onDelete={async (id) => {
-                const res = await onDeleteJob(id);
-                if (res.ok) setSelectedJobId(null);
-                return res;
-              }}
+              onAddDeliveredPayment={onAddDeliveredPayment}
+              onDelete={onDeleteJob}
             />
           ) : route === '/dashboard/new' ? (
             <CreateJobView
@@ -324,44 +341,52 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                 </div>
               ) : (
                 <div className="rw-glass rounded-3xl overflow-hidden divide-y divide-white/[0.07]">
-                  {khataJobs.map(({ job, billing }) => (
-                    <div
-                      key={job.id}
-                      className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 hover:bg-white/[0.03] transition"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => handleOpenJob(job.id)}
-                        className="text-left min-w-0 flex-1 cursor-pointer"
+                  {khataJobs.map(({ job, billing }) => {
+                    const anonymized = isJobAnonymized(job);
+                    const waKhataUrl = buildWhatsAppUrl(job, displayShopName, 'khata');
+                    return (
+                      <div
+                        key={job.id}
+                        className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 hover:bg-white/[0.03] transition"
                       >
-                        <p className="font-mono text-xs text-violet-300">{job.jobCode}</p>
-                        <p className="text-base font-semibold text-white truncate">
-                          {job.customerName}
-                        </p>
-                        <p className="text-xs text-[#9b9ba8] mt-0.5 font-mono">
-                          +91 {job.customerPhone} · {job.itemType}
-                        </p>
-                      </button>
-
-                      <div className="flex items-center gap-4">
-                        <div className="text-right">
-                          <p className="text-[11px] text-[#9b9ba8]">Baki Paisa</p>
-                          <p className="font-mono text-lg font-bold text-amber-300 tabular-nums">
-                            {formatINR(billing.balanceAmount)}
-                          </p>
-                        </div>
-                        <a
-                          href={buildWhatsAppUrl(job, displayShopName, 'khata')}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-label={`Send WhatsApp payment reminder to ${job.customerName}`}
-                          className="inline-flex items-center justify-center min-h-[42px] min-w-[42px] rounded-full bg-emerald-600/85 hover:bg-emerald-500 text-white transition"
+                        <button
+                          type="button"
+                          onClick={() => handleOpenJob(job.id)}
+                          className="text-left min-w-0 flex-1 cursor-pointer"
                         >
-                          <MessageCircle className="h-4 w-4" aria-hidden="true" />
-                        </a>
+                          <p className="font-mono text-xs text-violet-300">{job.jobCode}</p>
+                          <p className="text-base font-semibold text-white truncate">
+                            {anonymized ? 'Customer data deleted' : job.customerName}
+                          </p>
+                          <p className="text-xs text-[#9b9ba8] mt-0.5 font-mono">
+                            {anonymized
+                              ? `Customer data deleted · ${job.itemType}`
+                              : `+91 ${job.customerPhone} · ${job.itemType}`}
+                          </p>
+                        </button>
+
+                        <div className="flex items-center gap-4">
+                          <div className="text-right">
+                            <p className="text-[11px] text-[#9b9ba8]">Baki Paisa</p>
+                            <p className="font-mono text-lg font-bold text-amber-300 tabular-nums">
+                              {formatINR(billing.balanceAmount)}
+                            </p>
+                          </div>
+                          {!anonymized && waKhataUrl && (
+                            <a
+                              href={waKhataUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label={`Send WhatsApp payment reminder to ${job.customerName}`}
+                              className="inline-flex items-center justify-center min-h-[42px] min-w-[42px] rounded-full bg-emerald-600/85 hover:bg-emerald-500 text-white transition"
+                            >
+                              <MessageCircle className="h-4 w-4" aria-hidden="true" />
+                            </a>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -449,6 +474,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               ) : (
                 <div className="rw-glass rounded-3xl overflow-hidden divide-y divide-white/[0.07]">
                   {filteredJobs.map((job) => {
+                    const anonymized = isJobAnonymized(job);
                     const billing = calculateJobBilling(
                       job.estimatedCost,
                       job.advancePaid,
@@ -472,10 +498,12 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                             <span className="text-[#9b9ba8]">{job.itemType}</span>
                           </div>
                           <p className="text-base font-semibold text-white truncate mt-1">
-                            {job.customerName}
+                            {anonymized ? 'Customer data deleted' : job.customerName}
                           </p>
                           <p className="text-xs text-[#9b9ba8] truncate mt-0.5">
-                            +91 {job.customerPhone} · {job.problem}
+                            {anonymized
+                              ? `Customer data deleted · ${job.problem}`
+                              : `+91 ${job.customerPhone} · ${job.problem}`}
                           </p>
                         </div>
 
@@ -523,7 +551,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                         onClick={() => setShowProModal(true)}
                         className="inline-flex items-center justify-center min-h-[38px] sm:min-h-[42px] rounded-full border border-violet-400/45 bg-violet-600/20 hover:bg-violet-600/35 px-3.5 sm:px-4 text-xs font-semibold text-violet-100 transition cursor-pointer whitespace-nowrap"
                       >
-                        Renew Pro ₹99
+                        {proPricing.buttonLabel}
                       </button>
                     </>
                   ) : (
@@ -532,7 +560,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                       onClick={() => setShowProModal(true)}
                       className="inline-flex items-center justify-center min-h-[46px] rounded-full border border-violet-400/40 bg-violet-600/15 hover:bg-violet-600/30 px-5 text-sm font-semibold text-violet-100 transition cursor-pointer whitespace-nowrap"
                     >
-                      {planUsage.isExpiredPro ? 'Renew Pro ₹99' : 'Pro lo'}
+                      {proPricing.buttonLabel}
                     </button>
                   )}
                   <button
@@ -633,7 +661,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                               </span>
                             </p>
                             <p className="text-base font-semibold text-white truncate mt-0.5">
-                              {job.customerName}
+                              {isJobAnonymized(job) ? 'Customer data deleted' : job.customerName}
                             </p>
                           </div>
                           <div className="text-right shrink-0">

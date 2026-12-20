@@ -16,6 +16,7 @@ import {
   getShopByOwnerId,
   listShopJobs,
   logoutShop,
+  recordDeliveredJobPayment,
   subscribeToAuthChanges,
   updateJobDetails,
 } from './lib/repository';
@@ -207,13 +208,25 @@ export default function App() {
     return { ok: true };
   };
 
-  const handleDeleteJob = async (
+  const handleAddDeliveredPayment = async (
     jobId: string,
+    addAmount: number,
   ): Promise<{ ok: true } | { ok: false; error: string }> => {
     if (!shop) return { ok: false, error: 'Login session expire ho gaya hai.' };
-    const res = await deleteJobCard(shop.id, jobId);
+    const res = await recordDeliveredJobPayment(shop.id, jobId, addAmount);
     if (!res.ok) return res;
-    setJobs((prev) => prev.filter((j) => j.id !== jobId));
+    setJobs((prev) => prev.map((j) => (j.id === res.job.id ? res.job : j)));
+    return { ok: true };
+  };
+
+  const handleDeleteJob = async (
+    jobId: string,
+    confirmPhrase: string,
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    if (!shop) return { ok: false, error: 'Login session expire ho gaya hai.' };
+    const res = await deleteJobCard(shop.id, jobId, confirmPhrase);
+    if (!res.ok) return res;
+    setJobs((prev) => prev.map((j) => (j.id === res.job.id ? res.job : j)));
     return { ok: true };
   };
 
@@ -228,7 +241,12 @@ export default function App() {
   }, [authUser]);
 
   const handlePlanSynced = useCallback(
-    (plan: PlanTier, planExpiresAt: string | null, welcomeCodeUsed?: boolean) => {
+    (
+      plan: PlanTier,
+      planExpiresAt: string | null,
+      welcomeCodeUsed?: boolean,
+      hasSuccessfulPayment?: boolean,
+    ) => {
       setShop((prev) =>
         prev
           ? {
@@ -237,6 +255,7 @@ export default function App() {
               planExpiresAt,
               planValidUntil: planExpiresAt,
               ...(typeof welcomeCodeUsed === 'boolean' ? { welcomeCodeUsed } : {}),
+              ...(typeof hasSuccessfulPayment === 'boolean' ? { hasSuccessfulPayment } : {}),
             }
           : prev,
       );
@@ -355,6 +374,7 @@ export default function App() {
           onNavigate={navigate}
           onCreateJob={handleCreateJob}
           onUpdateJob={handleUpdateJob}
+          onAddDeliveredPayment={handleAddDeliveredPayment}
           onDeleteJob={handleDeleteJob}
           onRefreshShop={handleRefreshShop}
           onPlanSynced={handlePlanSynced}

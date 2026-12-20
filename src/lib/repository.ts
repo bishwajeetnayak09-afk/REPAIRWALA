@@ -23,11 +23,16 @@ import {
   isSupabaseConfigured,
   SUPABASE_ENV_MISSING_MESSAGE,
 } from './supabase';
+import { fetchShopHasSuccessfulPayment } from './razorpayPayment';
 import {
   calculateJobBilling,
+  canDeleteCustomerData,
+  canMutateJobUpdate,
   countJobsInCalendarMonth,
   evaluateRateLimit,
+  extractLast10Digits,
   formatJobCode,
+  isConfirmDeletePhraseValid,
   isProPlanActive,
   isValidCategory,
   isValidEmail,
@@ -38,6 +43,7 @@ import {
   roundMoney,
   sanitizeText,
   validateCreateJobInput,
+  validateDeliveredPaymentAddition,
   validateMoneyAmount,
 } from '../utils/security';
 
@@ -152,7 +158,11 @@ function parseItem(rawItem: unknown): { itemType: ItemCategory; itemModel: strin
   return { itemType: 'Other', itemModel: str };
 }
 
-function mapShopRow(row: Record<string, unknown>, email: string): ShopProfile {
+function mapShopRow(
+  row: Record<string, unknown>,
+  email: string,
+  hasSuccessfulPayment = false,
+): ShopProfile {
   const id = String(row.id ?? '');
   const ownerId = String(row.owner_id ?? id);
   return {
@@ -178,6 +188,7 @@ function mapShopRow(row: Record<string, unknown>, email: string): ShopProfile {
         ? row.plan_valid_until
         : null,
     welcomeCodeUsed: Boolean(row.welcome_code_used),
+    hasSuccessfulPayment,
     dpdpConsentAt:
       typeof row.dpdp_consent_at === 'string'
         ? row.dpdp_consent_at
@@ -206,17 +217,24 @@ function mapJobRow(row: Record<string, unknown>): JobCard {
   const { itemType, itemModel } = parseItem(row.item ?? row.item_type);
   const createdAt = typeof row.created_at === 'string' ? row.created_at : new Date().toISOString();
   const updatedAt = typeof row.updated_at === 'string' ? row.updated_at : createdAt;
+  const customerDataDeletedAt =
+    typeof row.customer_data_deleted_at === 'string' && row.customer_data_deleted_at.trim()
+      ? row.customer_data_deleted_at
+      : null;
+  const isDeleted = Boolean(customerDataDeletedAt);
 
   return {
     id: String(row.id ?? ''),
     shopId: String(row.shop_id ?? ''),
     jobCode: String(row.job_no ?? row.job_code ?? ''),
-    customerName: String(row.customer_name ?? ''),
-    customerPhone: normalizePhone(String(row.customer_phone ?? '')),
+    customerName: isDeleted || row.customer_name == null ? '' : String(row.customer_name),
+    customerPhone:
+      isDeleted || row.customer_phone == null ? '' : normalizePhone(String(row.customer_phone)),
     itemType,
     itemModel,
     problem: String(row.problem ?? ''),
-    photoDataUrl: typeof row.photo_path === 'string' && row.photo_path ? row.photo_path : null,
+    photoDataUrl:
+      isDeleted || typeof row.photo_path !== 'string' || !row.photo_path ? null : row.photo_path,
     photoFilename: null,
     estimatedCost,
     advancePaid: billing.advancePaid,
@@ -227,6 +245,7 @@ function mapJobRow(row: Record<string, unknown>): JobCard {
     deliveryDate: typeof row.delivery_date === 'string' ? row.delivery_date : '',
     dpdpConsent: true,
     dpdpConsentAt: createdAt,
+    customerDataDeletedAt,
     notes: typeof row.notes === 'string' ? row.notes : '',
     createdAt,
     updatedAt,
@@ -300,7 +319,9 @@ export async function getShopByOwnerId(
   if (!data) {
     return { ok: true, shop: null };
   }
-  return { ok: true, shop: mapShopRow(data as Record<string, unknown>, user.email) };
+  const shopRow = data as Record<string, unknown>;
+  const hasSuccessfulPayment = await fetchShopHasSuccessfulPayment(String(shopRow.id ?? ''));
+  return { ok: true, shop: mapShopRow(shopRow, user.email, hasSuccessfulPayment) };
 }
 
 export async function createShopProfile(
@@ -506,7 +527,9 @@ export async function updateShopProfile(
     return { ok: false, error: error?.message ?? 'Profile update fail hua.' };
   }
 
-  return { ok: true, shop: mapShopRow(data as Record<string, unknown>, email) };
+  const shopRow = data as Record<string, unknown>;
+  const hasSuccessfulPayment = await fetchShopHasSuccessfulPayment(shopId);
+  return { ok: true, shop: mapShopRow(shopRow, email, hasSuccessfulPayment) };
 }
 
 export async function listShopJobs(
@@ -622,6 +645,32 @@ export async function updateJobDetails(
   const supabase = getSupabaseClient();
   if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
 
+  // Enforce Delivered lock & read-only lock after customer data deletion before attempting any update
+  const { data: existingRow, error: existingError } = await supabase
+    .from('jobs')
+    .select('id, status, customer_data_deleted_at')
+    .eq('id', jobId)
+    .eq('shop_id', shopId)
+    .maybeSingle();
+
+  if (existingError) {
+    return { ok: false, error: existingError.message || 'Job status verify nahi ho paya.' };
+  }
+  if (!existingRow) {
+    return { ok: false, error: 'Job card nahi mila.' };
+  }
+
+  const rowObj = existingRow as Record<string, unknown>;
+  const currentStatus = normalizeStatus(rowObj.status);
+  const existingDeletedAt =
+    typeof rowObj.customer_data_deleted_at === 'string' && rowObj.customer_data_deleted_at.trim()
+      ? rowObj.customer_data_deleted_at
+      : null;
+  const lockCheck = canMutateJobUpdate(currentStatus, existingDeletedAt);
+  if (!lockCheck.ok) {
+    return lockCheck;
+  }
+
   if (updates.finalCost !== undefined && updates.finalCost !== null) {
     const check = validateMoneyAmount(updates.finalCost, 'Final cost');
     if (!check.ok) return check;
@@ -645,11 +694,20 @@ export async function updateJobDetails(
     .update(payload)
     .eq('id', jobId)
     .eq('shop_id', shopId)
+    .neq('status', 'Delivered')
+    .is('customer_data_deleted_at', null)
     .select('*')
-    .single();
+    .maybeSingle();
 
-  if (error || !data) {
-    return { ok: false, error: error?.message ?? 'Job update nahi ho paya.' };
+  if (error) {
+    return { ok: false, error: error.message || 'Job update nahi ho paya.' };
+  }
+  if (!data) {
+    return {
+      ok: false,
+      error:
+        'Job record lock hai — Delivered ya customer-data-deleted job ko edit nahi kiya ja sakta.',
+    };
   }
 
   const mapped = mapJobRow(data as Record<string, unknown>);
@@ -663,22 +721,254 @@ export async function updateJobDetails(
   };
 }
 
-/** DPDP Act Right to Erasure: permanently removes a customer's job card */
-export async function deleteJobCard(
+/**
+ * Records an additional remaining payment on a Delivered job that still has pending balance.
+ * Allows ONLY `paid_amount` to increase up to `final_amount` (or `estimate` if `final_amount` is null).
+ */
+export async function recordDeliveredJobPayment(
   shopId: string,
   jobId: string,
-): Promise<{ ok: true } | { ok: false; error: string }> {
+  addAmount: number,
+): Promise<{ ok: true; job: JobCard } | { ok: false; error: string }> {
   const supabase = getSupabaseClient();
   if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
 
-  const { error } = await supabase.from('jobs').delete().eq('id', jobId).eq('shop_id', shopId);
-  if (error) return { ok: false, error: error.message || 'Delete fail hua.' };
+  const { data: existingRow, error: existingError } = await supabase
+    .from('jobs')
+    .select('id, status, estimate, final_amount, paid_amount, customer_data_deleted_at')
+    .eq('id', jobId)
+    .eq('shop_id', shopId)
+    .maybeSingle();
+
+  if (existingError) {
+    return { ok: false, error: existingError.message || 'Job payment status check nahi ho paya.' };
+  }
+  if (!existingRow) {
+    return { ok: false, error: 'Job card nahi mila.' };
+  }
+
+  const rowObj = existingRow as Record<string, unknown>;
+  const currentStatus = normalizeStatus(rowObj.status);
+  const existingDeletedAt =
+    typeof rowObj.customer_data_deleted_at === 'string' && rowObj.customer_data_deleted_at.trim()
+      ? rowObj.customer_data_deleted_at
+      : null;
+  const estimateNum = Number(rowObj.estimate ?? 0);
+  const paidNum = Number(rowObj.paid_amount ?? 0);
+  const finalNum =
+    rowObj.final_amount !== null &&
+    rowObj.final_amount !== undefined &&
+    rowObj.final_amount !== '' &&
+    Number.isFinite(Number(rowObj.final_amount))
+      ? Number(rowObj.final_amount)
+      : null;
+
+  const check = validateDeliveredPaymentAddition({
+    currentStatus,
+    customerDataDeletedAt: existingDeletedAt,
+    estimatedCost: estimateNum,
+    finalCost: finalNum,
+    currentPaid: paidNum,
+    addAmount,
+  });
+  if (!check.ok) {
+    return check;
+  }
+
+  const { data, error } = await supabase
+    .from('jobs')
+    .update({ paid_amount: check.nextPaid })
+    .eq('id', jobId)
+    .eq('shop_id', shopId)
+    .eq('status', 'Delivered')
+    .is('customer_data_deleted_at', null)
+    .select('*')
+    .maybeSingle();
+
+  if (error) {
+    return { ok: false, error: error.message || 'Payment record nahi ho payi.' };
+  }
+  if (!data) {
+    return { ok: false, error: 'Delivered job payment update nahi ho paya.' };
+  }
+
+  return {
+    ok: true,
+    job: mapJobRow(data as Record<string, unknown>),
+  };
+}
+
+async function removeStoredJobPhoto(
+  supabase: NonNullable<ReturnType<typeof getSupabaseClient>>,
+  photoPath: string | null | undefined,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!photoPath || typeof photoPath !== 'string') return { ok: true };
+  const trimmed = photoPath.trim();
+  // Inline data:image/* values live directly in photo_path and are erased when photo_path is set to null
+  if (!trimmed || /^data:image\//i.test(trimmed)) return { ok: true };
+
+  let bucket = '';
+  let objectPath = '';
+  const urlMatch = trimmed.match(
+    /\/storage\/v1\/object\/(?:public|sign|authenticated)\/([^/?#]+)\/([^?#]+)/i,
+  );
+
+  if (urlMatch) {
+    bucket = decodeURIComponent(urlMatch[1]);
+    objectPath = decodeURIComponent(urlMatch[2]);
+  } else {
+    const cleanRel = trimmed.replace(/^\/+/, '');
+    const slashIdx = cleanRel.indexOf('/');
+    if (slashIdx > 0) {
+      bucket = cleanRel.slice(0, slashIdx);
+      objectPath = cleanRel.slice(slashIdx + 1);
+    } else {
+      bucket = 'job-photos';
+      objectPath = cleanRel;
+    }
+  }
+
+  if (!bucket || !objectPath) return { ok: true };
+
+  const { error } = await supabase.storage.from(bucket).remove([objectPath]);
+  if (error && !/not found|no such/i.test(error.message || '')) {
+    return {
+      ok: false,
+      error: error.message || 'Storage se customer photo file delete nahi ho payi.',
+    };
+  }
   return { ok: true };
 }
 
 /**
+ * DPDP Act Right to Erasure:
+ * Deletes any stored photo file from Supabase Storage (if referenced by photo_path),
+ * clears ONLY personal identifiers (customer_name, customer_phone, photo_path),
+ * and sets customer_data_deleted_at while retaining the anonymised job record as read-only proof.
+ * Never deletes the job row.
+ */
+export async function deleteJobCard(
+  shopId: string,
+  jobId: string,
+  confirmPhrase: string,
+): Promise<{ ok: true; job: JobCard } | { ok: false; error: string }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
+  if (!isConfirmDeletePhraseValid(confirmPhrase)) {
+    return { ok: false, error: 'Customer data delete karne ke liye DELETE type karein.' };
+  }
+
+  // Fetch existing status, photo_path & deletion state first
+  let existingRes = await supabase
+    .from('jobs')
+    .select('id, status, photo_path, customer_data_deleted_at')
+    .eq('id', jobId)
+    .eq('shop_id', shopId)
+    .maybeSingle();
+
+  if (existingRes.error && /photo_path/i.test(existingRes.error.message || '')) {
+    existingRes = await supabase
+      .from('jobs')
+      .select('id, status, customer_data_deleted_at')
+      .eq('id', jobId)
+      .eq('shop_id', shopId)
+      .maybeSingle();
+  }
+
+  if (existingRes.error) {
+    return {
+      ok: false,
+      error: existingRes.error.message || 'Job verify nahi ho paya.',
+    };
+  }
+  if (!existingRes.data) {
+    return { ok: false, error: 'Job card nahi mila.' };
+  }
+
+  const existingObj = existingRes.data as Record<string, unknown>;
+  const existingDeletedAt =
+    typeof existingObj.customer_data_deleted_at === 'string' &&
+    existingObj.customer_data_deleted_at.trim().length > 0
+      ? existingObj.customer_data_deleted_at
+      : null;
+
+  const eligibility = canDeleteCustomerData(
+    typeof existingObj.status === 'string' ? existingObj.status : '',
+    existingDeletedAt,
+  );
+  if (!eligibility.ok) {
+    return eligibility;
+  }
+
+  const storedPhotoPath =
+    typeof existingObj.photo_path === 'string' ? existingObj.photo_path : null;
+  const storageRemoveRes = await removeStoredJobPhoto(supabase, storedPhotoPath);
+  if (!storageRemoveRes.ok) {
+    return storageRemoveRes;
+  }
+
+  const deletedAt = new Date().toISOString();
+
+  let updateRes = await supabase
+    .from('jobs')
+    .update({
+      customer_name: null,
+      customer_phone: null,
+      photo_path: null,
+      customer_data_deleted_at: deletedAt,
+    })
+    .eq('id', jobId)
+    .eq('shop_id', shopId)
+    .in('status', ['Delivered', 'Cancelled'])
+    .is('customer_data_deleted_at', null)
+    .select('*')
+    .maybeSingle();
+
+  // Fallback if photo_path column has not been added to live table yet
+  if (updateRes.error && /photo_path/i.test(updateRes.error.message || '')) {
+    updateRes = await supabase
+      .from('jobs')
+      .update({
+        customer_name: null,
+        customer_phone: null,
+        customer_data_deleted_at: deletedAt,
+      })
+      .eq('id', jobId)
+      .eq('shop_id', shopId)
+      .in('status', ['Delivered', 'Cancelled'])
+      .is('customer_data_deleted_at', null)
+      .select('*')
+      .maybeSingle();
+  }
+
+  if (updateRes.error || !updateRes.data) {
+    return {
+      ok: false,
+      error: updateRes.error?.message ?? 'Customer data delete nahi ho paya.',
+    };
+  }
+
+  return {
+    ok: true,
+    job: {
+      ...mapJobRow(updateRes.data as Record<string, unknown>),
+      customerName: '',
+      customerPhone: '',
+      photoDataUrl: null,
+      photoFilename: null,
+      customerDataDeletedAt:
+        typeof (updateRes.data as Record<string, unknown>).customer_data_deleted_at === 'string'
+          ? String((updateRes.data as Record<string, unknown>).customer_data_deleted_at)
+          : deletedAt,
+    },
+  };
+}
+
+/**
  * IDOR-Safe Public Tracking:
- * STRICTLY requires BOTH exact Job ID AND matching 10-digit Indian phone number.
+ * - Active jobs STRICTLY require BOTH exact Job ID AND matching 10-digit Indian phone number.
+ * - Anonymised jobs (customer_data_deleted_at is set) have zero PII and can be verified by Job ID.
  * Executed via Supabase RPC `track_job` so public visitors can never list other customers' jobs.
  */
 export async function trackJobPublic(
@@ -698,23 +988,24 @@ export async function trackJobPublic(
   }
 
   const jobCode = rawJobCode.trim().toUpperCase();
-  const phone = normalizePhone(rawPhone);
+  const hasPhoneInput = rawPhone.trim().length > 0;
+  const phone = extractLast10Digits(rawPhone);
 
-  if (!isValidJobCode(jobCode) || !isValidIndianPhone(phone)) {
+  if (!isValidJobCode(jobCode) || (hasPhoneInput && !isValidIndianPhone(phone))) {
     const next = bumpRateLimit('track');
     const left = Math.max(0, 5 - next.attempts);
     return {
       ok: false,
       error:
         left > 0
-          ? `Valid Job ID (jaise JOB-1001) aur 10-digit phone number dono daalo. (${left} attempt bache)`
+          ? `Valid Job ID (jaise JOB-1001) aur sahi 10-digit phone number daalo. (${left} attempt bache)`
           : '5 galat koshish ke baad tracking search 5 minute ke liye lock ho gaya.',
     };
   }
 
   const { data, error } = await supabase.rpc('track_job', {
     p_job_code: jobCode,
-    p_phone: phone,
+    p_phone: hasPhoneInput ? phone : '',
   });
 
   if (error) {
@@ -745,12 +1036,42 @@ export async function trackJobPublic(
       ok: false,
       error:
         left > 0
-          ? `Job ID ya mobile number match nahi hua. (${left} attempt bache)`
+          ? hasPhoneInput
+            ? `Job ID ya mobile number match nahi hua. (${left} attempt bache)`
+            : `Active job dekhne ke liye registered 10-digit mobile number bhi daalo (ya sahi anonymised Job ID check karein). (${left} attempt bache)`
           : '5 galat koshish ke baad tracking search 5 minute ke liye lock ho gaya.',
     };
   }
 
   resetRateLimit('track');
+
+  const customerDataDeletedAt =
+    typeof row.customer_data_deleted_at === 'string' && row.customer_data_deleted_at.trim()
+      ? row.customer_data_deleted_at
+      : null;
+
+  // For anonymised jobs, return ONLY job_no, shop_name, status, and customer_data_deleted_at (all other fields null)
+  if (customerDataDeletedAt) {
+    return {
+      ok: true,
+      result: {
+        jobCode: String(row.job_no ?? row.job_code ?? jobCode),
+        shopName: String(row.shop_name ?? '').trim() || 'Repair Shop',
+        itemType: null,
+        itemModel: '',
+        problem: null,
+        status: normalizeStatus(row.status),
+        deliveryDate: '',
+        estimatedCost: null,
+        finalCost: null,
+        advancePaid: null,
+        balanceAmount: null,
+        customerDataDeletedAt,
+        createdAt: null,
+        updatedAt: null,
+      },
+    };
+  }
 
   const estimateNum = Number(row.estimate ?? row.estimated_cost ?? 0);
   const paidNum = Number(row.paid_amount ?? row.advance_paid ?? 0);
@@ -770,12 +1091,15 @@ export async function trackJobPublic(
       shopName: String(row.shop_name ?? '').trim() || 'Repair Shop',
       itemType,
       itemModel,
+      problem: typeof row.problem === 'string' ? row.problem : '',
       status: normalizeStatus(row.status),
       deliveryDate: typeof row.delivery_date === 'string' ? row.delivery_date : '',
       estimatedCost: Number.isFinite(estimateNum) ? estimateNum : 0,
       finalCost: finalNum,
       advancePaid: billing.advancePaid,
       balanceAmount: billing.balanceAmount,
+      customerDataDeletedAt: null,
+      createdAt: typeof row.created_at === 'string' ? row.created_at : undefined,
       updatedAt:
         typeof row.updated_at === 'string'
           ? row.updated_at

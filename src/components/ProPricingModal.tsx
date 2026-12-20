@@ -9,6 +9,7 @@ import {
 } from '../types/domain';
 import {
   evaluateMonthlyJobLimit,
+  evaluateProOfferPricing,
   formatPlanExpiryDate,
   isProPlanActive,
   isProPlanExpired,
@@ -24,16 +25,21 @@ interface ProPricingModalProps {
   shop?: ShopProfile | null;
   monthlyJobCount?: number;
   onRefreshShop?: () => Promise<ShopProfile | null>;
-  onPlanSynced?: (plan: PlanTier, planExpiresAt: string | null, welcomeCodeUsed?: boolean) => void;
+  onPlanSynced?: (
+    plan: PlanTier,
+    planExpiresAt: string | null,
+    welcomeCodeUsed?: boolean,
+    hasSuccessfulPayment?: boolean,
+  ) => void;
   onNavigate?: (route: AppRoute) => void;
   onClose: () => void;
 }
 
-function phaseButtonLabel(phase: PaymentPhase, isRenewal: boolean): string {
+function phaseButtonLabel(phase: PaymentPhase, idleLabel: string): string {
   if (phase === 'creating_order') return 'Order ban raha hai...';
   if (phase === 'loading_checkout') return 'Checkout khul raha hai...';
   if (phase === 'verifying') return 'Payment verify ho raha hai...';
-  return isRenewal ? 'Renew Pro ₹99' : 'Upgrade to Pro';
+  return idleLabel;
 }
 
 export const ProPricingModal: React.FC<ProPricingModalProps> = ({
@@ -54,7 +60,9 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
   const dbProActive = isProPlanActive(shop?.plan, shop?.planExpiresAt);
   const proActive = dbProActive || verifiedSuccess;
   const proExpired = !verifiedSuccess && isProPlanExpired(shop?.plan, shop?.planExpiresAt);
-  const isRenewal = proActive || proExpired;
+  const hasPaidBefore = Boolean(shop?.hasSuccessfulPayment) || verifiedSuccess;
+  const proPricing = evaluateProOfferPricing(hasPaidBefore);
+  const isRenewal = proPricing.isRenewal;
   const activeExpiryText = formatPlanExpiryDate(successExpiry ?? shop?.planExpiresAt);
 
   useEffect(() => {
@@ -97,10 +105,15 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
       });
 
       if (result.ok) {
-        // Refetch strictly (plan, plan_expires_at) from Supabase and sync UI state immediately
+        // Refetch strictly (plan, plan_expires_at, welcome_code_used) + payment status from Supabase
         const freshPlan = await refetchShopPlanStatus(shop.id);
-        if (freshPlan && onPlanSynced) {
-          onPlanSynced(freshPlan.plan, freshPlan.planExpiresAt, freshPlan.welcomeCodeUsed);
+        if (onPlanSynced) {
+          onPlanSynced(
+            freshPlan?.plan ?? 'pro',
+            freshPlan?.planExpiresAt ?? result.expiresAt ?? null,
+            freshPlan?.welcomeCodeUsed,
+            freshPlan?.hasSuccessfulPayment || true,
+          );
         }
         if (onRefreshShop) {
           // Non-blocking full shop refresh; never stalls spinner
@@ -142,7 +155,9 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
           <div>
             <p className="inline-flex items-center gap-1.5 text-xs font-mono text-violet-300">
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>50% OFF FIRST MONTH · PRO OFFER</span>
+              <span>
+                {isRenewal ? 'PRO PLAN · 30 DAYS RENEWAL' : '50% OFF FIRST MONTH · PRO OFFER'}
+              </span>
             </p>
             <h2
               id="pro-modal-title"
@@ -250,23 +265,41 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
                   Pro Plan
                 </p>
                 <span className="font-mono text-[11px] font-semibold text-emerald-300">
-                  50% OFF 1st mo
+                  {isRenewal ? 'RENEWAL · 30 DAYS' : '50% OFF 1st mo'}
                 </span>
               </div>
 
-              <div className="mt-2.5 flex items-baseline gap-2.5">
-                <span className="font-display text-4xl font-extrabold text-white tabular-nums">
-                  ₹{PRO_FIRST_MONTH_PRICE_INR}
-                </span>
-                <span className="text-xs sm:text-sm text-violet-200 font-medium">first month</span>
-                <span className="font-mono text-sm text-[#8f8fa0] line-through tabular-nums">
-                  ₹{PRO_PLAN_PRICE_INR}
-                </span>
-              </div>
-              <p className="mt-1.5 text-xs text-[#c8c8d4]">
-                Phir <strong className="text-white">Rs {PRO_PLAN_PRICE_INR}/month</strong> - 30 days
-                validity.
-              </p>
+              {isRenewal ? (
+                <>
+                  <div className="mt-2.5 flex items-baseline gap-2">
+                    <span className="font-display text-4xl font-extrabold text-white tabular-nums">
+                      ₹{PRO_PLAN_PRICE_INR}
+                    </span>
+                    <span className="text-sm text-[#9b9ba8]">/ month</span>
+                  </div>
+                  <p className="mt-1.5 text-xs text-[#c8c8d4]">
+                    Pro renewal - <strong className="text-white">30 days</strong> validity.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <div className="mt-2.5 flex items-baseline gap-2.5">
+                    <span className="font-display text-4xl font-extrabold text-white tabular-nums">
+                      ₹{PRO_FIRST_MONTH_PRICE_INR}
+                    </span>
+                    <span className="text-xs sm:text-sm text-violet-200 font-medium">
+                      first month
+                    </span>
+                    <span className="font-mono text-sm text-[#8f8fa0] line-through tabular-nums">
+                      ₹{PRO_PLAN_PRICE_INR}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-xs text-[#c8c8d4]">
+                    Phir <strong className="text-white">Rs {PRO_PLAN_PRICE_INR}/month</strong> - 30
+                    days validity.
+                  </p>
+                </>
+              )}
 
               <ul className="mt-5 space-y-2.5 text-sm text-[#f0f0f6]">
                 {[
@@ -302,7 +335,7 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
               >
                 {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                 <span>
-                  {shop ? phaseButtonLabel(phase, isRenewal) : 'Login & Upgrade to Pro'}
+                  {shop ? phaseButtonLabel(phase, proPricing.buttonLabel) : 'Login & Upgrade to Pro'}
                 </span>
               </button>
               <p className="text-[11px] text-center text-[#a1a1b0] leading-relaxed">

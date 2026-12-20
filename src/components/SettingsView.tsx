@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, CreditCard, Download, LogOut, ShieldCheck, Trash2 } from 'lucide-react';
+import { CheckCircle2, CreditCard, Download, LogOut, ShieldCheck } from 'lucide-react';
 import type { JobCard, PlanTier, ShopProfile } from '../types/domain';
 import {
   FREE_PLAN_JOB_LIMIT,
@@ -10,9 +10,8 @@ import {
   exportShopDataJson,
   getStorageModeLabel,
   updateShopProfile,
-  wipeAllShopJobs,
 } from '../lib/repository';
-import { evaluateMonthlyJobLimit } from '../utils/security';
+import { evaluateMonthlyJobLimit, evaluateProOfferPricing } from '../utils/security';
 import { PWAInstallButton } from './PWAControls';
 import { TiltCard } from './TiltCard';
 import { WelcomeCodeSection } from './WelcomeCodeSection';
@@ -23,9 +22,14 @@ interface SettingsViewProps {
   monthlyJobCount: number;
   onOpenProModal: () => void;
   onRefreshShop?: () => Promise<ShopProfile | null>;
-  onPlanSynced?: (plan: PlanTier, planExpiresAt: string | null, welcomeCodeUsed?: boolean) => void;
+  onPlanSynced?: (
+    plan: PlanTier,
+    planExpiresAt: string | null,
+    welcomeCodeUsed?: boolean,
+    hasSuccessfulPayment?: boolean,
+  ) => void;
   onShopUpdated: (shop: ShopProfile) => void;
-  onJobsCleared: () => void;
+  onJobsCleared?: () => void;
   onLogout: () => void;
 }
 
@@ -37,7 +41,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onRefreshShop,
   onPlanSynced,
   onShopUpdated,
-  onJobsCleared,
   onLogout,
 }) => {
   const [shopName, setShopName] = useState(shop.shopName);
@@ -45,7 +48,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [phone, setPhone] = useState(shop.phone);
   const [address, setAddress] = useState(shop.address);
   const [profileMsg, setProfileMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-  const [confirmWipe, setConfirmWipe] = useState(false);
 
   const planUsage = evaluateMonthlyJobLimit(
     shop.plan,
@@ -53,6 +55,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     FREE_PLAN_JOB_LIMIT,
     shop.planExpiresAt,
   );
+  const proPricing = evaluateProOfferPricing(shop.hasSuccessfulPayment);
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -80,16 +83,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     a.download = `repairwala-dpdp-export-${shop.phone}.json`;
     a.click();
     URL.revokeObjectURL(url);
-  };
-
-  const handleWipeAll = async () => {
-    const res = await wipeAllShopJobs(shop.id);
-    setConfirmWipe(false);
-    if (res.ok) {
-      onJobsCleared();
-    } else {
-      setProfileMsg({ type: 'err', text: res.error });
-    }
   };
 
   return (
@@ -204,6 +197,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               ? planUsage.expiryLabel
                 ? `Pro active till ${planUsage.expiryLabel}`
                 : 'Pro plan active'
+              : proPricing.isRenewal
+              ? `Pro Renewal: Rs ${PRO_PLAN_PRICE_INR}/month - 30 days validity`
               : `Pro Offer: Rs ${PRO_FIRST_MONTH_PRICE_INR} first month, phir Rs ${PRO_PLAN_PRICE_INR}/month (50% OFF)`}
           </p>
           <p className="text-xs text-[#a9a9b8]">
@@ -228,7 +223,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             onClick={onOpenProModal}
             className="min-h-[44px] rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-6 text-sm font-semibold text-white transition cursor-pointer"
           >
-            {planUsage.isPro || planUsage.isExpiredPro ? 'Renew Pro ₹99' : 'Pro lo'}
+            {proPricing.buttonLabel}
           </button>
           <p className="text-[11px] text-[#a1a1b0]">
             One-time payment for 30 days. No auto-debit, renew manually whenever you want.
@@ -261,34 +256,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <Download className="h-4 w-4 text-blue-300" aria-hidden="true" />
             <span>Export All Data (JSON)</span>
           </button>
-
-          {!confirmWipe ? (
-            <button
-              type="button"
-              onClick={() => setConfirmWipe(true)}
-              className="inline-flex items-center gap-2 min-h-[44px] rounded-full border border-rose-500/35 bg-rose-950/30 hover:bg-rose-900/45 px-5 text-sm font-medium text-rose-200 transition cursor-pointer"
-            >
-              <Trash2 className="h-4 w-4" aria-hidden="true" />
-              <span>Clear All Job Cards</span>
-            </button>
-          ) : (
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleWipeAll}
-                className="min-h-[44px] rounded-full bg-rose-600 hover:bg-rose-500 px-5 text-sm font-semibold text-white cursor-pointer"
-              >
-                Confirm Clear All
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmWipe(false)}
-                className="min-h-[44px] rounded-full border border-white/15 px-4 text-sm text-[#a1a1b0] cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
-          )}
 
           <button
             type="button"

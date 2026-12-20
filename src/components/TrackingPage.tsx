@@ -119,10 +119,9 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({ onNavigate }) => {
                   id="track-phone"
                   type="tel"
                   inputMode="numeric"
-                  required
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="9876543210"
+                  placeholder="9876543210 (blank if deleted)"
                   disabled={lockSeconds > 0}
                   className="w-full min-h-[48px] rounded-2xl border border-white/15 bg-black/50 px-4 font-mono text-sm text-white placeholder:text-[#6e6e7d] focus:border-violet-400 focus:outline-none disabled:opacity-50"
                 />
@@ -170,10 +169,15 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({ onNavigate }) => {
               <div>
                 <p className="font-mono text-xs text-violet-300">{result.jobCode}</p>
                 <h2 className="font-display text-2xl font-bold text-white mt-1">{result.shopName}</h2>
-                <p className="text-sm text-[#a1a1b0] mt-1">
-                  {result.itemType}
-                  {result.itemModel ? ` · ${result.itemModel}` : ''}
-                </p>
+                {!result.customerDataDeletedAt && result.itemType && (
+                  <p className="text-sm text-[#a1a1b0] mt-1">
+                    {result.itemType}
+                    {result.itemModel ? ` · ${result.itemModel}` : ''}
+                  </p>
+                )}
+                {!result.customerDataDeletedAt && result.problem && (
+                  <p className="text-xs text-[#9b9ba8] mt-1">{result.problem}</p>
+                )}
               </div>
               <div className="text-right">
                 <p className="text-xs text-[#9b9ba8]">Current Status</p>
@@ -182,6 +186,22 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({ onNavigate }) => {
                 </p>
               </div>
             </div>
+
+            {result.customerDataDeletedAt && (
+              <div
+                role="status"
+                className="rounded-2xl border border-amber-400/35 bg-amber-950/25 px-4 py-3 text-xs text-amber-100"
+              >
+                Customer data deleted on{' '}
+                {new Date(result.customerDataDeletedAt).toLocaleDateString('en-IN', {
+                  day: '2-digit',
+                  month: 'short',
+                  year: 'numeric',
+                })}{' '}
+                — anonymised job record retained (job ID, shop &amp; status only; item, repair
+                details, amounts, and customer personal data are hidden/removed).
+              </div>
+            )}
 
             {/* 4-Step Progress Bar */}
             <div>
@@ -209,32 +229,34 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({ onNavigate }) => {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 border-t border-white/10 pt-5">
-              <div>
-                <p className="text-xs text-[#9b9ba8]">Delivery Date</p>
-                <p className="font-mono text-sm font-medium text-white mt-1 tabular-nums">
-                  {result.deliveryDate || '—'}
-                </p>
+            {!result.customerDataDeletedAt && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 border-t border-white/10 pt-5">
+                <div>
+                  <p className="text-xs text-[#9b9ba8]">Delivery Date</p>
+                  <p className="font-mono text-sm font-medium text-white mt-1 tabular-nums">
+                    {result.deliveryDate || '—'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-[#9b9ba8]">Total Estimate</p>
+                  <p className="font-mono text-sm font-medium text-white mt-1 tabular-nums">
+                    {formatINR(result.finalCost ?? result.estimatedCost ?? 0)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-[#9b9ba8]">Advance Jama</p>
+                  <p className="font-mono text-sm font-medium text-emerald-300 mt-1 tabular-nums">
+                    {formatINR(result.advancePaid ?? 0)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-[#9b9ba8]">Baki Paisa</p>
+                  <p className="font-mono text-sm font-semibold text-violet-200 mt-1 tabular-nums">
+                    {formatINR(result.balanceAmount ?? 0)}
+                  </p>
+                </div>
               </div>
-              <div>
-                <p className="text-xs text-[#9b9ba8]">Total Estimate</p>
-                <p className="font-mono text-sm font-medium text-white mt-1 tabular-nums">
-                  {formatINR(result.finalCost ?? result.estimatedCost)}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-[#9b9ba8]">Advance Jama</p>
-                <p className="font-mono text-sm font-medium text-emerald-300 mt-1 tabular-nums">
-                  {formatINR(result.advancePaid)}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-[#9b9ba8]">Baki Paisa</p>
-                <p className="font-mono text-sm font-semibold text-violet-200 mt-1 tabular-nums">
-                  {formatINR(result.balanceAmount)}
-                </p>
-              </div>
-            </div>
+            )}
           </div>
         )}
       </div>

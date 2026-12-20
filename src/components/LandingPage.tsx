@@ -20,7 +20,7 @@ import {
   PRO_PLAN_PRICE_INR,
 } from '../types/domain';
 import { joinWaitlist } from '../lib/repository';
-import { formatPlanExpiryDate, isProPlanActive, isProPlanExpired } from '../utils/security';
+import { evaluateProOfferPricing, formatPlanExpiryDate, isProPlanActive } from '../utils/security';
 import { TiltCard } from './TiltCard';
 import { PWAInstallButton } from './PWAControls';
 import { ProPricingModal } from './ProPricingModal';
@@ -35,7 +35,12 @@ interface LandingPageProps {
   isAuthenticated: boolean;
   activeShop?: ShopProfile | null;
   onRefreshShop?: () => Promise<ShopProfile | null>;
-  onPlanSynced?: (plan: PlanTier, planExpiresAt: string | null, welcomeCodeUsed?: boolean) => void;
+  onPlanSynced?: (
+    plan: PlanTier,
+    planExpiresAt: string | null,
+    welcomeCodeUsed?: boolean,
+    hasSuccessfulPayment?: boolean,
+  ) => void;
   onNavigate: (route: AppRoute) => void;
 }
 
@@ -77,7 +82,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [submittingWaitlist, setSubmittingWaitlist] = useState(false);
   const [showProModal, setShowProModal] = useState(false);
   const proActive = isProPlanActive(activeShop?.plan, activeShop?.planExpiresAt);
-  const proExpired = isProPlanExpired(activeShop?.plan, activeShop?.planExpiresAt);
+  const proPricing = evaluateProOfferPricing(Boolean(activeShop?.hasSuccessfulPayment));
   const proExpiryText = formatPlanExpiryDate(activeShop?.planExpiresAt);
 
   const handleHeroMove = (e: React.MouseEvent<HTMLElement>) => {
@@ -445,22 +450,38 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-sm font-medium text-violet-300">Busy workshops ke liye</p>
                   <span className="font-mono text-xs font-semibold text-emerald-300">
-                    50% OFF first month
+                    {activeShop && proPricing.isRenewal ? '30 days renewal' : '50% OFF first month'}
                   </span>
                 </div>
-                <div className="mt-3 flex flex-wrap items-baseline gap-2.5">
-                  <span className="font-display text-5xl font-extrabold text-white tabular-nums">
-                    ₹{PRO_FIRST_MONTH_PRICE_INR}
-                  </span>
-                  <span className="text-sm font-medium text-violet-200">first month</span>
-                  <span className="font-mono text-base text-[#8f8fa0] line-through tabular-nums">
-                    ₹{PRO_PLAN_PRICE_INR}
-                  </span>
-                </div>
-                <p className="mt-2 text-sm text-[#e4e4ee]">
-                  First-time Pro offer: <strong className="text-white">Rs {PRO_FIRST_MONTH_PRICE_INR} first month</strong>, then{' '}
-                  <strong className="text-white">Rs {PRO_PLAN_PRICE_INR}/month</strong>.
-                </p>
+                {activeShop && proPricing.isRenewal ? (
+                  <>
+                    <div className="mt-3 flex flex-wrap items-baseline gap-2">
+                      <span className="font-display text-5xl font-extrabold text-white tabular-nums">
+                        ₹{PRO_PLAN_PRICE_INR}
+                      </span>
+                      <span className="text-sm text-[#9b9ba8]">/ month</span>
+                    </div>
+                    <p className="mt-2 text-sm text-[#e4e4ee]">
+                      Pro renewal: <strong className="text-white">Rs {PRO_PLAN_PRICE_INR}/month</strong> for 30 days validity.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <div className="mt-3 flex flex-wrap items-baseline gap-2.5">
+                      <span className="font-display text-5xl font-extrabold text-white tabular-nums">
+                        ₹{PRO_FIRST_MONTH_PRICE_INR}
+                      </span>
+                      <span className="text-sm font-medium text-violet-200">first month</span>
+                      <span className="font-mono text-base text-[#8f8fa0] line-through tabular-nums">
+                        ₹{PRO_PLAN_PRICE_INR}
+                      </span>
+                    </div>
+                    <p className="mt-2 text-sm text-[#e4e4ee]">
+                      First-time Pro offer: <strong className="text-white">Rs {PRO_FIRST_MONTH_PRICE_INR} first month</strong>, then{' '}
+                      <strong className="text-white">Rs {PRO_PLAN_PRICE_INR}/month</strong>.
+                    </p>
+                  </>
+                )}
                 <p className="mt-2 text-sm text-[#c8c8d4]">
                   Unlimited jobs, multi-device Supabase cloud sync, aur verified payment billing.
                 </p>
@@ -491,7 +512,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     onClick={() => setShowProModal(true)}
                     className="w-full min-h-[46px] rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 text-sm font-semibold text-white transition cursor-pointer"
                   >
-                    Renew Pro ₹99
+                    {proPricing.buttonLabel}
                   </button>
                 </div>
               ) : (
@@ -500,7 +521,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   onClick={() => setShowProModal(true)}
                   className="mt-8 w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 text-sm font-semibold text-white transition cursor-pointer"
                 >
-                  {proExpired ? 'Renew Pro ₹99' : 'Pro lo'}
+                  {activeShop ? proPricing.buttonLabel : 'Pro lo'}
                 </button>
               )}
 
@@ -693,29 +714,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </button>
           </div>
 
-          {/* Requested Portfolio "Built By" section */}
+          {/* "Built By" credit card */}
           <div className="md:col-span-3 rw-glass rounded-2xl p-5 space-y-2.5 text-sm">
-            <p className="font-semibold text-white">Built by Your Name</p>
+            <p className="font-semibold text-white">Built by Nayak Bishwajeet</p>
             <p className="text-xs text-[#9b9ba8] leading-relaxed">
-              Full-stack &amp; Android developer portfolio showcase. Update these links before
-              deploying to Cloudflare Pages.
+              Full-stack &amp; Android developer. Building simple tools for Indian repair shops.
             </p>
             <div className="flex flex-wrap items-center gap-4 pt-1 text-xs font-medium">
               <a
-                href="https://github.com/your-github-username"
+                href="https://github.com/bishwajeetnayak09-afk/REPAIRWALA"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-violet-300 hover:text-violet-200 underline underline-offset-4"
               >
                 GitHub Repo
-              </a>
-              <a
-                href="https://play.google.com/store/apps/details?id=your.app.id"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-blue-300 hover:text-blue-200 underline underline-offset-4"
-              >
-                Android App Link
               </a>
             </div>
           </div>
@@ -723,8 +735,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
         <div className="border-t border-white/[0.06]">
           <div className="mx-auto max-w-7xl px-5 sm:px-8 py-5 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#7d7d8c]">
-            <span>© {new Date().getFullYear()} RepairWala. All rights reserved.</span>
-            <span>Deploy-ready static build · Zero dummy data · DPDP Act 2023 aligned</span>
+            <span>© 2026 RepairWala. All rights reserved.</span>
+            <span>Made in India</span>
           </div>
         </div>
       </footer>

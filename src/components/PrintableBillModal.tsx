@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Printer, X } from 'lucide-react';
 import type { JobCard, ShopProfile } from '../types/domain';
-import { calculateJobBilling, formatINR } from '../utils/security';
+import { calculateJobBilling, formatINR, isJobAnonymized } from '../utils/security';
 
 interface PrintableBillModalProps {
   shop: ShopProfile;
@@ -27,6 +27,7 @@ export const PrintableBillModal: React.FC<PrintableBillModalProps> = ({
 }) => {
   // Always recalculate billing from source fields (never hardcode or trust stored balance)
   const billing = calculateJobBilling(job.estimatedCost, job.advancePaid, job.finalCost);
+  const anonymized = isJobAnonymized(job);
 
   const shopNameDisplay = shop.shopName?.trim() || 'Apni Dukaan Ka Naam';
   const shopPhoneDisplay = shop.phone?.trim() ? `+91 ${shop.phone.trim()}` : '';
@@ -130,10 +131,18 @@ export const PrintableBillModal: React.FC<PrintableBillModalProps> = ({
               <p className="text-[11px] font-bold uppercase tracking-wider text-neutral-500 mb-1.5">
                 Customer Details
               </p>
-              <p className="text-base font-bold text-black">{job.customerName}</p>
-              <p className="font-mono text-sm text-neutral-800 mt-0.5">
-                +91 {job.customerPhone}
+              <p className="text-base font-bold text-black">
+                {anonymized ? 'Customer data deleted' : job.customerName}
               </p>
+              {anonymized ? (
+                <p className="text-xs text-neutral-600 mt-0.5">
+                  Personal data erased under DPDP Act
+                </p>
+              ) : (
+                <p className="font-mono text-sm text-neutral-800 mt-0.5">
+                  +91 {job.customerPhone}
+                </p>
+              )}
               {job.deliveryDate && (
                 <p className="text-xs text-neutral-600 mt-1.5">
                   Delivery Date: <span className="font-mono">{job.deliveryDate}</span>
@@ -208,7 +217,9 @@ export const PrintableBillModal: React.FC<PrintableBillModalProps> = ({
               Dhanyavaad! Dobara seva ka mauka dein
             </p>
             <p className="text-[11px] text-neutral-500">
-              Live status check karein: Job ID {job.jobCode} + registered phone number
+              {anonymized
+                ? `Anonymised job record retained · Job ID ${job.jobCode}`
+                : `Live status check karein: Job ID ${job.jobCode} + registered phone number`}
             </p>
           </div>
         </div>

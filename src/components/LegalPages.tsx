@@ -77,9 +77,9 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
               </section>
 
               <section>
-                <h2 className="text-lg font-semibold text-white mb-2">5. Grievance Officer Contact</h2>
+                <h2 className="text-lg font-semibold text-white mb-2">5. Grievance &amp; Data Erasure Requests</h2>
                 <p className="text-[#a9a9b8]">
-                  Privacy ya data deletion request ke liye contact karein: <span className="text-white font-mono">privacy@repairwala.example</span> (replace with your real support email before public launch).
+                  Privacy ya data deletion request ke liye, customer apni repair shop se directly contact kar sakte hain (shop owner Job Detail page par <strong className="text-white">Delete Customer Data</strong> se personal data turant erase kar sakte hain), ya <strong className="text-white">Dukaan Settings</strong> me JSON export tool use kar sakte hain.
                 </p>
               </section>
             </div>

@@ -1,13 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  anonymizeJobRecord,
   buildWhatsAppUrl,
   calculateJobBilling,
+  canDeleteCustomerData,
+  canMutateJobUpdate,
   computeDashboardStats,
   countJobsInCalendarMonth,
   evaluateMonthlyJobLimit,
+  evaluateProOfferPricing,
   evaluateRateLimit,
+  extractLast10Digits,
   formatJobCode,
+  hasSuccessfulPaymentRecord,
+  isConfirmDeletePhraseValid,
+  isJobAnonymized,
+  isJobLockedAfterDelivery,
   isProPlanActive,
   isProPlanExpired,
   isValidEmail,
@@ -17,6 +26,7 @@ import {
   recordFailedAttempt,
   sanitizeText,
   validateCreateJobInput,
+  validateDeliveredPaymentAddition,
   validateUploadMetadata,
   verifyImageMagicBytes,
 } from './security';
@@ -41,9 +51,14 @@ test('billing recalculates balance authoritatively and blocks negative drift', (
   assert.equal(negativeAttempt.balanceAmount, 0);
 });
 
-test('phone validation strictly checks 10-digit Indian mobile numbers', () => {
+test('phone validation strictly checks 10-digit Indian mobile numbers including +91, 91, and 0 prefixes', () => {
   assert.equal(normalizePhone('+91 98765-43210'), '9876543210');
+  assert.equal(normalizePhone('919876543210'), '9876543210');
+  assert.equal(normalizePhone('09876543210'), '9876543210');
+  assert.equal(extractLast10Digits('+91 98765-43210'), '9876543210');
+  assert.equal(extractLast10Digits('09876543210'), '9876543210');
   assert.equal(isValidIndianPhone('9876543210'), true);
+  assert.equal(isValidIndianPhone('09876543210'), true);
   assert.equal(isValidIndianPhone('5876543210'), false);
   assert.equal(isValidIndianPhone('98765'), false);
   assert.equal(isValidIndianPhone('98765432101'), false);
@@ -192,6 +207,7 @@ test('dashboard stats & WhatsApp builder handle zero and populated states accura
     deliveryDate: '2026-12-21',
     dpdpConsent: true,
     dpdpConsentAt: '2026-12-20T05:00:00.000Z',
+    customerDataDeletedAt: null,
     notes: '',
     createdAt: '2026-12-20T05:00:00.000Z',
     updatedAt: '2026-12-20T06:00:00.000Z',
@@ -269,3 +285,198 @@ test('monthly job counter and free/pro plan limit evaluator work per calendar mo
   assert.equal(defaultFree.isPro, false);
   assert.equal(defaultFree.allowed, false);
 });
+
+test('Pro offer pricing (Rs 49 vs Rs 99) depends strictly on successful payment records', () => {
+  // No payments (including WELCOME code active or expired shops) -> Rs 49 Upgrade
+  assert.equal(hasSuccessfulPaymentRecord([]), false);
+  assert.equal(
+    hasSuccessfulPaymentRecord([
+      { status: 'created', amount_paise: 4900 },
+      { status: 'failed', amount_paise: 4900 },
+      { status: 'pending', amount_paise: 4900 },
+      { status: 'paid', amount_paise: 0, provider: 'welcome_code' },
+    ]),
+    false,
+  );
+
+  const unpaidPricing = evaluateProOfferPricing(false);
+  assert.equal(unpaidPricing.hasPaidBefore, false);
+  assert.equal(unpaidPricing.isRenewal, false);
+  assert.equal(unpaidPricing.priceInr, 49);
+  assert.equal(unpaidPricing.buttonLabel, 'Upgrade to Pro - Rs 49');
+
+  // At least one verified/paid/captured Razorpay payment -> Rs 99 Renew
+  assert.equal(
+    hasSuccessfulPaymentRecord([
+      { status: 'failed', amount_paise: 4900 },
+      { status: 'paid', amount_paise: 4900, provider: 'razorpay' },
+    ]),
+    true,
+  );
+  assert.equal(
+    hasSuccessfulPaymentRecord([{ status: 'verified', amount: 49 }]),
+    true,
+  );
+  assert.equal(
+    hasSuccessfulPaymentRecord([{ razorpay_payment_id: 'pay_123', amount_paise: 4900 }]),
+    true,
+  );
+
+  const paidPricing = evaluateProOfferPricing(true);
+  assert.equal(paidPricing.hasPaidBefore, true);
+  assert.equal(paidPricing.isRenewal, true);
+  assert.equal(paidPricing.priceInr, 99);
+  assert.equal(paidPricing.buttonLabel, 'Renew Pro ₹99');
+});
+
+test('Delivered job lock and DPDP customer-data anonymisation preserve proof safely', () => {
+  assert.equal(isJobLockedAfterDelivery('Pending'), false);
+  assert.equal(isJobLockedAfterDelivery('Repairing'), false);
+  assert.equal(isJobLockedAfterDelivery('Ready'), false);
+  assert.equal(isJobLockedAfterDelivery('Delivered'), true);
+  assert.equal(canMutateJobUpdate('Ready').ok, true);
+  assert.equal(canMutateJobUpdate('Ready', '2026-12-20T12:00:00.000Z').ok, false);
+  assert.equal(canMutateJobUpdate('Delivered').ok, false);
+
+  assert.equal(isConfirmDeletePhraseValid(''), false);
+  assert.equal(isConfirmDeletePhraseValid('delete'), false);
+  assert.equal(isConfirmDeletePhraseValid('DEL'), false);
+  assert.equal(isConfirmDeletePhraseValid('DELETE'), true);
+  assert.equal(isConfirmDeletePhraseValid('  DELETE  '), true);
+
+  const deliveredJob: JobCard = {
+    id: 'job-99',
+    shopId: 'shop-1',
+    jobCode: 'JOB-1099',
+    customerName: 'Mahesh Kumar',
+    customerPhone: '9876543210',
+    itemType: 'Mobile',
+    itemModel: 'Redmi Note 12',
+    problem: 'Display cracked',
+    photoDataUrl: 'data:image/jpeg;base64,/9j/4AAQ',
+    photoFilename: 'crack.jpg',
+    estimatedCost: 2200,
+    advancePaid: 2200,
+    finalCost: 2200,
+    balanceAmount: 0,
+    status: 'Delivered',
+    deliveryDate: '2026-12-20',
+    dpdpConsent: true,
+    dpdpConsentAt: '2026-12-19T08:00:00.000Z',
+    customerDataDeletedAt: null,
+    notes: 'Original screen fitted',
+    createdAt: '2026-12-19T08:00:00.000Z',
+    updatedAt: '2026-12-20T09:00:00.000Z',
+  };
+
+  assert.equal(isJobAnonymized(deliveredJob), false);
+  const deletedAt = '2026-12-20T12:00:00.000Z';
+  const anonymised = anonymizeJobRecord(deliveredJob, deletedAt);
+
+  assert.equal(isJobAnonymized(anonymised), true);
+  assert.equal(anonymised.customerDataDeletedAt, deletedAt);
+  assert.equal(anonymised.customerName, '');
+  assert.equal(anonymised.customerPhone, '');
+  assert.equal(anonymised.photoDataUrl, null);
+  assert.equal(anonymised.photoFilename, null);
+
+  // Proof fields remain intact
+  assert.equal(anonymised.jobCode, 'JOB-1099');
+  assert.equal(anonymised.shopId, 'shop-1');
+  assert.equal(anonymised.itemType, 'Mobile');
+  assert.equal(anonymised.itemModel, 'Redmi Note 12');
+  assert.equal(anonymised.problem, 'Display cracked');
+  assert.equal(anonymised.status, 'Delivered');
+  assert.equal(anonymised.finalCost, 2200);
+  assert.equal(anonymised.advancePaid, 2200);
+  assert.equal(buildWhatsAppUrl(anonymised, 'Test Shop', 'status'), '');
+
+  // Dashboard totals & counts still include anonymised jobs
+  const anonymisedStats = computeDashboardStats([anonymised], '2026-12-19');
+  assert.equal(anonymisedStats.totalJobs, 1);
+  assert.equal(anonymisedStats.deliveredCount, 1);
+  assert.equal(anonymisedStats.totalRevenueCollected, 2200);
+
+  // Customer data deletion only allowed for Delivered or Cancelled
+  assert.equal(canDeleteCustomerData('Pending').ok, false);
+  assert.equal(canDeleteCustomerData('Repairing').ok, false);
+  assert.equal(canDeleteCustomerData('Ready').ok, false);
+  assert.equal(canDeleteCustomerData('Delivered').ok, true);
+  assert.equal(canDeleteCustomerData('Cancelled').ok, true);
+  assert.equal(canDeleteCustomerData('Delivered', deletedAt).ok, false);
+
+  // Delivered pending balance payment rules: increase only, never > finalCost, blocked after anonymisation
+  assert.equal(
+    validateDeliveredPaymentAddition({
+      currentStatus: 'Delivered',
+      customerDataDeletedAt: null,
+      estimatedCost: 1000,
+      finalCost: 1200,
+      currentPaid: 500,
+      addAmount: 400,
+    }).ok,
+    true,
+  );
+  const partialRes = validateDeliveredPaymentAddition({
+    currentStatus: 'Delivered',
+    customerDataDeletedAt: null,
+    estimatedCost: 1000,
+    finalCost: 1200,
+    currentPaid: 500,
+    addAmount: 700,
+  });
+  assert.equal(partialRes.ok, true);
+  if (partialRes.ok) {
+    assert.equal(partialRes.nextPaid, 1200);
+    assert.equal(partialRes.remainingBalance, 0);
+  }
+  // Overpayment (> final_amount) rejected
+  assert.equal(
+    validateDeliveredPaymentAddition({
+      currentStatus: 'Delivered',
+      customerDataDeletedAt: null,
+      estimatedCost: 1000,
+      finalCost: 1200,
+      currentPaid: 500,
+      addAmount: 800,
+    }).ok,
+    false,
+  );
+  // Zero / negative rejected (never decrease)
+  assert.equal(
+    validateDeliveredPaymentAddition({
+      currentStatus: 'Delivered',
+      customerDataDeletedAt: null,
+      estimatedCost: 1000,
+      finalCost: 1200,
+      currentPaid: 500,
+      addAmount: -100,
+    }).ok,
+    false,
+  );
+  assert.equal(
+    validateDeliveredPaymentAddition({
+      currentStatus: 'Delivered',
+      customerDataDeletedAt: null,
+      estimatedCost: 1000,
+      finalCost: 1200,
+      currentPaid: 500,
+      addAmount: 0,
+    }).ok,
+    false,
+  );
+  // Blocked after anonymisation
+  assert.equal(
+    validateDeliveredPaymentAddition({
+      currentStatus: 'Delivered',
+      customerDataDeletedAt: deletedAt,
+      estimatedCost: 1000,
+      finalCost: 1200,
+      currentPaid: 500,
+      addAmount: 100,
+    }).ok,
+    false,
+  );
+});
+
+

@@ -1,5 +1,6 @@
 import { getSupabaseClient, SUPABASE_ENV_MISSING_MESSAGE } from './supabase';
 import type { PlanTier } from '../types/domain';
+import { hasSuccessfulPaymentRecord } from '../utils/security';
 
 // Exact Edge Function name required by the server deployment (no extra spaces)
 const PAYMENT_FN = "razorpay" + "-payment";
@@ -54,33 +55,64 @@ function withTimeout<T>(promise: Promise<T>, ms: number, timeoutMessage: string)
 }
 
 /**
- * Fetches strictly (plan, plan_expires_at, welcome_code_used) from public.shops with a timeout
- * so the UI updates immediately after verify_payment or welcome code redemption without requiring a page refresh.
+ * Checks public.payments for at least one genuine successful payment row for this shop.
+ * Never infers payment history from plan, plan_expires_at, or welcome_code_used.
  */
-export async function refetchShopPlanStatus(
-  shopId: string,
-): Promise<{ plan: PlanTier; planExpiresAt: string | null; welcomeCodeUsed: boolean } | null> {
+export async function fetchShopHasSuccessfulPayment(shopId: string): Promise<boolean> {
+  const supabase = getSupabaseClient();
+  if (!supabase || !shopId) return false;
+
+  try {
+    const { data, error } = await withTimeout(
+      Promise.resolve(supabase.from('payments').select('*').eq('shop_id', shopId)),
+      REFETCH_TIMEOUT_MS,
+      'Payment history check timeout',
+    );
+    if (error || !data) return false;
+    return hasSuccessfulPaymentRecord(data);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Fetches strictly (plan, plan_expires_at, welcome_code_used) from public.shops
+ * plus whether a successful payment row exists in public.payments.
+ */
+export async function refetchShopPlanStatus(shopId: string): Promise<{
+  plan: PlanTier;
+  planExpiresAt: string | null;
+  welcomeCodeUsed: boolean;
+  hasSuccessfulPayment: boolean;
+} | null> {
   const supabase = getSupabaseClient();
   if (!supabase || !shopId) return null;
 
   try {
-    const { data, error } = await withTimeout(
-      Promise.resolve(
-        supabase
-          .from('shops')
-          .select('plan, plan_expires_at, welcome_code_used')
-          .eq('id', shopId)
-          .maybeSingle(),
+    const [shopRes, hasSuccessfulPayment] = await Promise.all([
+      withTimeout(
+        Promise.resolve(
+          supabase
+            .from('shops')
+            .select('plan, plan_expires_at, welcome_code_used')
+            .eq('id', shopId)
+            .maybeSingle(),
+        ),
+        REFETCH_TIMEOUT_MS,
+        'Plan refetch timeout',
       ),
-      REFETCH_TIMEOUT_MS,
-      'Plan refetch timeout',
-    );
-    if (error || !data) return null;
+      fetchShopHasSuccessfulPayment(shopId),
+    ]);
+    if (shopRes.error || !shopRes.data) return null;
     const plan: PlanTier =
-      typeof data.plan === 'string' && data.plan.trim().toLowerCase() === 'pro' ? 'pro' : 'free';
-    const planExpiresAt = typeof data.plan_expires_at === 'string' ? data.plan_expires_at : null;
-    const welcomeCodeUsed = Boolean(data.welcome_code_used);
-    return { plan, planExpiresAt, welcomeCodeUsed };
+      typeof shopRes.data.plan === 'string' &&
+      shopRes.data.plan.trim().toLowerCase() === 'pro'
+        ? 'pro'
+        : 'free';
+    const planExpiresAt =
+      typeof shopRes.data.plan_expires_at === 'string' ? shopRes.data.plan_expires_at : null;
+    const welcomeCodeUsed = Boolean(shopRes.data.welcome_code_used);
+    return { plan, planExpiresAt, welcomeCodeUsed, hasSuccessfulPayment };
   } catch {
     return null;
   }
@@ -243,10 +275,9 @@ export async function startProUpgradeCheckout(params: {
         currency: orderData!.currency!,
         order_id: orderData!.order_id!,
         name: 'RepairWala',
-        description:
-          params.isActivePro || params.isRenewal
-            ? 'Pro plan renewal - 30 days'
-            : 'Pro plan - 30 days',
+        description: params.isRenewal
+          ? 'Pro plan renewal - 30 days'
+          : 'Pro plan - 30 days',
         prefill: {
           name: params.prefillName || undefined,
           email: params.prefillEmail || undefined,

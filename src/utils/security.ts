@@ -6,7 +6,13 @@ import type {
   PlanTier,
   RateLimitState,
 } from '../types/domain';
-import { FREE_PLAN_JOB_LIMIT, ITEM_CATEGORIES, JOB_STATUS_ORDER } from '../types/domain';
+import {
+  FREE_PLAN_JOB_LIMIT,
+  ITEM_CATEGORIES,
+  JOB_STATUS_ORDER,
+  PRO_FIRST_MONTH_PRICE_INR,
+  PRO_PLAN_PRICE_INR,
+} from '../types/domain';
 
 const MAX_MONETARY_AMOUNT = 1_000_000;
 export const MAX_LOGIN_ATTEMPTS = 5;
@@ -49,13 +55,22 @@ export function sanitizeText(value: unknown, maxLength = 200): string {
     .slice(0, maxLength);
 }
 
-/** Normalizes and extracts strictly digits from phone input */
+/** Normalizes and extracts strictly 10-digit Indian mobile number when +91, 91, or leading 0 prefix is used */
 export function normalizePhone(raw: string): string {
   const digits = raw.replace(/\D/g, '');
   if (digits.length === 12 && digits.startsWith('91')) {
     return digits.slice(2);
   }
+  if (digits.length === 11 && digits.startsWith('0')) {
+    return digits.slice(1);
+  }
   return digits;
+}
+
+/** Extracts the last 10 numeric digits so +91, 91, or 0 prefixes match consistently */
+export function extractLast10Digits(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  return digits.length > 10 ? digits.slice(-10) : digits;
 }
 
 /** Validates a 10-digit Indian mobile number (starts with 6-9) */
@@ -328,9 +343,139 @@ export function getStatusProgressIndex(status: JobStatus): number {
   return idx >= 0 ? idx : 0;
 }
 
+/** Returns true once a job has been Delivered and its proof fields must stay locked. */
+export function isJobLockedAfterDelivery(status: JobStatus | string | null | undefined): boolean {
+  return typeof status === 'string' && status.trim().toLowerCase() === 'delivered';
+}
+
+/** Customer data deletion is allowed ONLY when status is Delivered or Cancelled. */
+export function canDeleteCustomerData(
+  status: JobStatus | string | null | undefined,
+  customerDataDeletedAt?: string | null,
+): { ok: true } | { ok: false; error: string } {
+  if (customerDataDeletedAt && customerDataDeletedAt.trim().length > 0) {
+    return { ok: false, error: 'Customer data pehle hi delete ho chuka hai.' };
+  }
+  const normalized = typeof status === 'string' ? status.trim().toLowerCase() : '';
+  if (normalized !== 'delivered' && normalized !== 'cancelled') {
+    return {
+      ok: false,
+      error: 'Customer data sirf Delivered ya Cancelled job par hi delete kiya ja sakta hai.',
+    };
+  }
+  return { ok: true };
+}
+
+/**
+ * Validates adding a remaining payment to a Delivered job:
+ * - Job must be Delivered and NOT anonymised
+ * - Additional amount must be > 0 (paid_amount can only increase)
+ * - Resulting paid_amount cannot exceed finalCost (or estimatedCost if finalCost is null)
+ */
+export function validateDeliveredPaymentAddition(params: {
+  currentStatus: JobStatus | string | null | undefined;
+  customerDataDeletedAt?: string | null;
+  estimatedCost: number;
+  finalCost: number | null;
+  currentPaid: number;
+  addAmount: unknown;
+}): { ok: true; nextPaid: number; remainingBalance: number } | { ok: false; error: string } {
+  if (params.customerDataDeletedAt && params.customerDataDeletedAt.trim().length > 0) {
+    return {
+      ok: false,
+      error: 'Customer data delete hone ke baad job record read-only hai.',
+    };
+  }
+  if (!isJobLockedAfterDelivery(params.currentStatus)) {
+    return {
+      ok: false,
+      error: 'Delivered job payment helper sirf Delivered jobs ke liye hai.',
+    };
+  }
+
+  const amountCheck = validateMoneyAmount(params.addAmount, 'Payment amount');
+  if (!amountCheck.ok) return amountCheck;
+
+  if (amountCheck.value <= 0) {
+    return { ok: false, error: 'Payment amount ₹0 se zyada honi chahiye.' };
+  }
+
+  const cap =
+    params.finalCost !== null && Number.isFinite(params.finalCost) && params.finalCost >= 0
+      ? roundMoney(params.finalCost)
+      : roundMoney(Math.max(0, params.estimatedCost));
+  const safeCurrentPaid = roundMoney(Math.max(0, params.currentPaid));
+  const pendingBalance = roundMoney(Math.max(0, cap - safeCurrentPaid));
+
+  if (pendingBalance <= 0) {
+    return { ok: false, error: 'Is Delivered job par koi baki balance pending nahi hai.' };
+  }
+
+  const nextPaid = roundMoney(safeCurrentPaid + amountCheck.value);
+  if (nextPaid > cap) {
+    return {
+      ok: false,
+      error: `Payment baki balance (${formatINR(pendingBalance)}) se zyada nahi ho sakti.`,
+    };
+  }
+
+  return {
+    ok: true,
+    nextPaid,
+    remainingBalance: roundMoney(Math.max(0, cap - nextPaid)),
+  };
+}
+
+/** Rejects general edits when customer data is deleted (read-only) or the existing job is already Delivered. */
+export function canMutateJobUpdate(
+  existingStatus: JobStatus | string | null | undefined,
+  customerDataDeletedAt?: string | null,
+): { ok: true } | { ok: false; error: string } {
+  if (customerDataDeletedAt && customerDataDeletedAt.trim().length > 0) {
+    return {
+      ok: false,
+      error: 'Customer data delete hone ke baad job record read-only hai — edit nahi ki ja sakti.',
+    };
+  }
+  if (isJobLockedAfterDelivery(existingStatus)) {
+    return {
+      ok: false,
+      error:
+        'Delivered job lock hai — sirf baki payment add ki ja sakti hai; status, final cost ya details edit nahi hongi.',
+    };
+  }
+  return { ok: true };
+}
+
+/** Strictly requires typing DELETE before erasing customer personal data. */
+export function isConfirmDeletePhraseValid(input: string): boolean {
+  return input.trim() === 'DELETE';
+}
+
+/** Returns true when customer personal data has been erased under DPDP Act. */
+export function isJobAnonymized(
+  job: Pick<JobCard, 'customerDataDeletedAt'> | { customerDataDeletedAt?: string | null },
+): boolean {
+  return Boolean(job.customerDataDeletedAt && job.customerDataDeletedAt.trim().length > 0);
+}
+
+/** Strips personal customer identifiers (name, phone, photos) while retaining the job record. */
+export function anonymizeJobRecord(job: JobCard, deletedAtIso: string): JobCard {
+  return {
+    ...job,
+    customerName: '',
+    customerPhone: '',
+    photoDataUrl: null,
+    photoFilename: null,
+    customerDataDeletedAt: deletedAtIso,
+  };
+}
+
 /** Builds a safe wa.me link with sanitized Hinglish status message */
 export function buildWhatsAppUrl(job: JobCard, shopName: string, mode: 'status' | 'khata' = 'status'): string {
+  if (isJobAnonymized(job)) return '';
   const phone = normalizePhone(job.customerPhone);
+  if (!isValidIndianPhone(phone)) return '';
   const billing = calculateJobBilling(job.estimatedCost, job.advancePaid, job.finalCost);
   const safeShop = sanitizeText(shopName, 60) || 'RepairWala Shop';
   const safeCustomer = sanitizeText(job.customerName, 60);
@@ -525,3 +670,86 @@ export function evaluateMonthlyJobLimit(
     expiryLabel: '',
   };
 }
+
+const SUCCESSFUL_PAYMENT_STATUSES = new Set([
+  'paid',
+  'verified',
+  'captured',
+  'success',
+  'succeeded',
+  'completed',
+  'settled',
+]);
+
+/**
+ * Determines whether a shop has at least one genuine successful payment row.
+ * Never treats Rs 0 / welcome / promo rows or unpaid order statuses as paid.
+ */
+export function hasSuccessfulPaymentRecord(rows: unknown): boolean {
+  if (!Array.isArray(rows)) return false;
+
+  for (const raw of rows) {
+    if (!raw || typeof raw !== 'object') continue;
+    const row = raw as Record<string, unknown>;
+
+    const sourceHint = String(
+      row.source ?? row.provider ?? row.method ?? row.payment_method ?? '',
+    )
+      .trim()
+      .toLowerCase();
+    if (/welcome|promo|coupon|free/.test(sourceHint)) continue;
+
+    const rawAmount = row.amount_paise ?? row.amount;
+    if (rawAmount !== undefined && rawAmount !== null && rawAmount !== '') {
+      const amountNum = Number(rawAmount);
+      if (!Number.isFinite(amountNum) || amountNum <= 0) continue;
+    }
+
+    if (typeof row.status === 'string' && row.status.trim().length > 0) {
+      if (SUCCESSFUL_PAYMENT_STATUSES.has(row.status.trim().toLowerCase())) {
+        return true;
+      }
+      continue;
+    }
+
+    const hasPaymentId = Boolean(
+      (typeof row.razorpay_payment_id === 'string' && row.razorpay_payment_id.trim()) ||
+        (typeof row.payment_id === 'string' && row.payment_id.trim()) ||
+        (typeof row.provider_payment_id === 'string' && row.provider_payment_id.trim()) ||
+        (typeof row.verified_at === 'string' && row.verified_at.trim()) ||
+        (typeof row.paid_at === 'string' && row.paid_at.trim()),
+    );
+    if (hasPaymentId) return true;
+  }
+
+  return false;
+}
+
+/**
+ * Decides Rs 49 (first paid Pro) vs Rs 99 (renewal) and "Upgrade" vs "Renew" button labels
+ * strictly from whether a successful payment exists for the shop.
+ * Never depends on plan, plan_expires_at, or welcome_code_used.
+ */
+export function evaluateProOfferPricing(hasSuccessfulPayment: boolean): {
+  hasPaidBefore: boolean;
+  isRenewal: boolean;
+  priceInr: number;
+  buttonLabel: string;
+} {
+  if (hasSuccessfulPayment) {
+    return {
+      hasPaidBefore: true,
+      isRenewal: true,
+      priceInr: PRO_PLAN_PRICE_INR,
+      buttonLabel: `Renew Pro ₹${PRO_PLAN_PRICE_INR}`,
+    };
+  }
+
+  return {
+    hasPaidBefore: false,
+    isRenewal: false,
+    priceInr: PRO_FIRST_MONTH_PRICE_INR,
+    buttonLabel: `Upgrade to Pro - Rs ${PRO_FIRST_MONTH_PRICE_INR}`,
+  };
+}
+

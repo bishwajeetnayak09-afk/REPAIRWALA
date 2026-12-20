@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
+  Lock,
   MessageCircle,
   Printer,
   ShieldAlert,
@@ -9,7 +10,16 @@ import {
 } from 'lucide-react';
 import type { JobCard, JobStatus, ShopProfile } from '../types/domain';
 import { JOB_STATUS_ORDER } from '../types/domain';
-import { buildWhatsAppUrl, calculateJobBilling, formatINR } from '../utils/security';
+import {
+  buildWhatsAppUrl,
+  calculateJobBilling,
+  canDeleteCustomerData,
+  formatINR,
+  isConfirmDeletePhraseValid,
+  isJobAnonymized,
+  isJobLockedAfterDelivery,
+  validateDeliveredPaymentAddition,
+} from '../utils/security';
 import { PrintableBillModal } from './PrintableBillModal';
 
 interface JobDetailViewProps {
@@ -20,7 +30,14 @@ interface JobDetailViewProps {
     jobId: string,
     updates: { status?: JobStatus; finalCost?: number | null; advancePaid?: number; notes?: string },
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
-  onDelete: (jobId: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onAddDeliveredPayment: (
+    jobId: string,
+    addAmount: number,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onDelete: (
+    jobId: string,
+    confirmPhrase: string,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
 }
 
 export const JobDetailView: React.FC<JobDetailViewProps> = ({
@@ -28,6 +45,7 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
   job,
   onBack,
   onUpdate,
+  onAddDeliveredPayment,
   onDelete,
 }) => {
   const [status, setStatus] = useState<JobStatus>(job.status);
@@ -38,19 +56,45 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
   const [notes, setNotes] = useState<string>(job.notes);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [confirmPendingDelivered, setConfirmPendingDelivered] = useState(false);
+  const [addPaymentInput, setAddPaymentInput] = useState('');
+  const [addingPayment, setAddingPayment] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletingData, setDeletingData] = useState(false);
   const [showBillModal, setShowBillModal] = useState(false);
 
-  // Keep form synced whenever user opens a different job card
+  // Keep form synced whenever user opens a different job card or job status/fields update
   useEffect(() => {
     setStatus(job.status);
     setFinalCost(job.finalCost !== null ? String(job.finalCost) : String(job.estimatedCost));
     setAdvancePaid(String(job.advancePaid));
     setNotes(job.notes);
+    setConfirmPendingDelivered(false);
+  }, [job.id, job.status, job.finalCost, job.estimatedCost, job.advancePaid, job.notes]);
+
+  useEffect(() => {
     setFeedback(null);
+    setConfirmPendingDelivered(false);
+    setAddPaymentInput('');
+    setAddingPayment(false);
     setConfirmDelete(false);
+    setDeleteConfirmText('');
+    setDeletingData(false);
     setShowBillModal(false);
   }, [job.id]);
+
+  const isDeliveredLocked = isJobLockedAfterDelivery(job.status);
+  const isAnonymized = isJobAnonymized(job);
+  const isReadOnlyLocked = isDeliveredLocked || isAnonymized;
+  const deleteEligibility = canDeleteCustomerData(job.status, job.customerDataDeletedAt);
+  const deletedDateLabel = job.customerDataDeletedAt
+    ? new Date(job.customerDataDeletedAt).toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      })
+    : '';
 
   // Authoritative client display calculation (backend/repo recalculates again on save!)
   const liveBilling = calculateJobBilling(
@@ -59,8 +103,10 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
     finalCost === '' ? null : Number(finalCost),
   );
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const isMarkingDeliveredWithPendingBalance =
+    !isReadOnlyLocked && status === 'Delivered' && liveBilling.balanceAmount > 0;
+
+  const commitSave = async () => {
     setFeedback(null);
     setSaving(true);
     const res = await onUpdate(job.id, {
@@ -70,6 +116,7 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
       notes,
     });
     setSaving(false);
+    setConfirmPendingDelivered(false);
     if (res.ok) {
       setFeedback({ type: 'ok', text: 'Job card update ho gaya. Balance auto-recalculated hai.' });
     } else {
@@ -77,10 +124,39 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
     }
   };
 
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isReadOnlyLocked) {
+      setFeedback({
+        type: 'err',
+        text: isAnonymized
+          ? 'Customer data delete hone ke baad job record read-only hai — edit nahi ki ja sakti.'
+          : 'Delivered job lock hai — sirf baki payment add ki ja sakti hai.',
+      });
+      return;
+    }
+    if (isMarkingDeliveredWithPendingBalance && !confirmPendingDelivered) {
+      setFeedback(null);
+      setConfirmPendingDelivered(true);
+      return;
+    }
+    await commitSave();
+  };
+
   const handleMarkPaid = async () => {
+    if (isReadOnlyLocked) {
+      setFeedback({
+        type: 'err',
+        text: isAnonymized
+          ? 'Customer data delete hone ke baad job record read-only hai — edit nahi ki ja sakti.'
+          : 'Delivered job lock hai — sirf baki payment add ki ja sakti hai.',
+      });
+      return;
+    }
     const settledAmount = liveBilling.totalCost;
     setAdvancePaid(String(settledAmount));
     setStatus('Delivered');
+    setConfirmPendingDelivered(false);
     setSaving(true);
     const res = await onUpdate(job.id, {
       status: 'Delivered',
@@ -96,9 +172,59 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
     }
   };
 
+  const handleAddDeliveredPayment = async () => {
+    if (!isDeliveredLocked || isAnonymized) return;
+    setFeedback(null);
+    const check = validateDeliveredPaymentAddition({
+      currentStatus: job.status,
+      customerDataDeletedAt: job.customerDataDeletedAt,
+      estimatedCost: job.estimatedCost,
+      finalCost: job.finalCost,
+      currentPaid: job.advancePaid,
+      addAmount: addPaymentInput,
+    });
+    if (!check.ok) {
+      setFeedback({ type: 'err', text: check.error });
+      return;
+    }
+    setAddingPayment(true);
+    const res = await onAddDeliveredPayment(job.id, Number(addPaymentInput));
+    setAddingPayment(false);
+    if (res.ok) {
+      setAddPaymentInput('');
+      setFeedback({
+        type: 'ok',
+        text:
+          check.remainingBalance === 0
+            ? 'Payment recorded — full balance clear ho gaya.'
+            : `Payment recorded — baki balance ${formatINR(check.remainingBalance)}.`,
+      });
+    } else {
+      setFeedback({ type: 'err', text: res.error });
+    }
+  };
+
   const handleDeleteConfirm = async () => {
-    const res = await onDelete(job.id);
-    if (!res.ok) {
+    if (!deleteEligibility.ok) {
+      setFeedback({ type: 'err', text: deleteEligibility.error });
+      return;
+    }
+    if (!isConfirmDeletePhraseValid(deleteConfirmText)) {
+      setFeedback({ type: 'err', text: 'Customer data delete karne ke liye DELETE type karein.' });
+      return;
+    }
+    setFeedback(null);
+    setDeletingData(true);
+    const res = await onDelete(job.id, deleteConfirmText);
+    setDeletingData(false);
+    if (res.ok) {
+      setConfirmDelete(false);
+      setDeleteConfirmText('');
+      setFeedback({
+        type: 'ok',
+        text: 'Customer data deleted. Anonymised job record proof ke liye safe rakha gaya hai.',
+      });
+    } else {
       setFeedback({ type: 'err', text: res.error });
     }
   };
@@ -107,11 +233,11 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
 
   const activeJobSnapshot: JobCard = {
     ...job,
-    status,
-    finalCost: finalCost === '' ? null : Number(finalCost),
-    advancePaid: Number(advancePaid || 0),
-    balanceAmount: liveBilling.balanceAmount,
-    notes,
+    status: isReadOnlyLocked ? job.status : status,
+    finalCost: isReadOnlyLocked ? job.finalCost : finalCost === '' ? null : Number(finalCost),
+    advancePaid: isReadOnlyLocked ? job.advancePaid : Number(advancePaid || 0),
+    balanceAmount: isReadOnlyLocked ? job.balanceAmount : liveBilling.balanceAmount,
+    notes: isReadOnlyLocked ? job.notes : notes,
   };
 
   const whatsappStatusUrl = buildWhatsAppUrl(activeJobSnapshot, effectiveShopName, 'status');
@@ -130,15 +256,17 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
         </button>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <a
-            href={whatsappStatusUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-2 min-h-[42px] rounded-full bg-emerald-600/90 hover:bg-emerald-500 px-4 text-xs sm:text-sm font-semibold text-white transition whitespace-nowrap"
-          >
-            <MessageCircle className="h-4 w-4" aria-hidden="true" />
-            <span>WhatsApp Update</span>
-          </a>
+          {!isAnonymized && whatsappStatusUrl && (
+            <a
+              href={whatsappStatusUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 min-h-[42px] rounded-full bg-emerald-600/90 hover:bg-emerald-500 px-4 text-xs sm:text-sm font-semibold text-white transition whitespace-nowrap"
+            >
+              <MessageCircle className="h-4 w-4" aria-hidden="true" />
+              <span>WhatsApp Update</span>
+            </a>
+          )}
           <button
             type="button"
             onClick={() => setShowBillModal(true)}
@@ -156,9 +284,17 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
           <div>
             <p className="font-mono text-xs text-violet-300">{job.jobCode}</p>
             <h1 className="font-display text-2xl sm:text-3xl font-bold text-white mt-1">
-              {job.customerName}
+              {isAnonymized ? 'Customer data deleted' : job.customerName}
             </h1>
-            <p className="font-mono text-sm text-[#a9a9b8] mt-1">+91 {job.customerPhone}</p>
+            {isAnonymized ? (
+              <p className="font-mono text-xs text-amber-200/90 mt-1">
+                {deletedDateLabel
+                  ? `Personal data removed on ${deletedDateLabel}`
+                  : 'Personal data removed'}
+              </p>
+            ) : (
+              <p className="font-mono text-sm text-[#a9a9b8] mt-1">+91 {job.customerPhone}</p>
+            )}
           </div>
           <div className="sm:text-right">
             <p className="text-xs text-[#9b9ba8]">{effectiveShopName}</p>
@@ -185,7 +321,7 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
               <p className="text-xs text-[#9b9ba8]">Reported Problem</p>
               <p className="text-sm text-[#d4d4dc] mt-0.5 leading-relaxed">{job.problem}</p>
             </div>
-            {job.photoDataUrl && (
+            {!isAnonymized && job.photoDataUrl && (
               <div className="pt-1">
                 <p className="text-xs text-[#9b9ba8] mb-2">Attached Item Photo</p>
                 <img
@@ -233,15 +369,40 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
 
         <p className="hidden print-only text-xs text-neutral-600 border-t border-neutral-300 pt-4">
           Thank you for trusting {effectiveShopName}. Track your repair status online with Job ID{' '}
-          {job.jobCode} and your registered phone number.
+          {job.jobCode}
+          {isAnonymized ? '.' : ' and your registered phone number.'}
         </p>
       </div>
 
       {/* Edit & Status Control Panel (hidden when printing) */}
       <form onSubmit={handleSave} className="no-print rw-glass rounded-3xl p-6 sm:p-8 space-y-5">
-        <h2 className="font-display text-lg font-semibold text-white">
-          Status &amp; Payment Update
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display text-lg font-semibold text-white">
+            Status &amp; Payment Update
+          </h2>
+          {isReadOnlyLocked && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/35 bg-amber-950/35 px-3 py-1 text-xs font-semibold text-amber-200">
+              <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{isAnonymized ? 'Read-Only · Locked' : 'Delivered · Locked'}</span>
+            </span>
+          )}
+        </div>
+
+        {isReadOnlyLocked && (
+          <div
+            role="status"
+            className="flex items-start gap-2.5 rounded-2xl border border-amber-400/35 bg-amber-950/25 p-3.5 text-xs sm:text-sm text-amber-100"
+          >
+            <Lock className="h-4 w-4 shrink-0 text-amber-300 mt-0.5" aria-hidden="true" />
+            <span>
+              {isAnonymized
+                ? 'Customer data delete hone ke baad poora job record read-only hai. Koi bhi field ab edit nahi ki ja sakti.'
+                : job.balanceAmount > 0
+                ? 'Job Delivered ho chuka hai. Status, final cost aur repair details locked hain — sirf baki pending payment niche Add Payment se record ki ja sakti hai.'
+                : 'Job Delivered ho chuka hai aur full payment clear hai. Ab koi bhi field edit nahi ki ja sakti.'}
+            </span>
+          </div>
+        )}
 
         <div>
           <span className="block text-xs font-medium text-[#b4b4c0] mb-2">Repair Status</span>
@@ -250,8 +411,14 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
               <button
                 key={s}
                 type="button"
-                onClick={() => setStatus(s)}
-                className={`min-h-[44px] rounded-2xl border text-xs sm:text-sm font-medium transition cursor-pointer ${
+                disabled={isReadOnlyLocked}
+                onClick={() => {
+                  setStatus(s);
+                  setConfirmPendingDelivered(false);
+                }}
+                className={`min-h-[44px] rounded-2xl border text-xs sm:text-sm font-medium transition ${
+                  isReadOnlyLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
+                } ${
                   status === s
                     ? 'border-violet-400 bg-violet-600/25 text-white'
                     : 'border-white/10 bg-white/[0.03] text-[#a1a1b0] hover:bg-white/[0.08] hover:text-white'
@@ -273,9 +440,13 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
               type="number"
               min="0"
               step="1"
+              disabled={isReadOnlyLocked}
               value={finalCost}
-              onChange={(e) => setFinalCost(e.target.value)}
-              className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 font-mono text-sm text-white focus:border-violet-400 focus:outline-none tabular-nums"
+              onChange={(e) => {
+                setFinalCost(e.target.value);
+                setConfirmPendingDelivered(false);
+              }}
+              className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 font-mono text-sm text-white focus:border-violet-400 focus:outline-none tabular-nums disabled:opacity-60 disabled:cursor-not-allowed"
             />
           </div>
           <div>
@@ -287,9 +458,13 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
               type="number"
               min="0"
               step="1"
+              disabled={isReadOnlyLocked}
               value={advancePaid}
-              onChange={(e) => setAdvancePaid(e.target.value)}
-              className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 font-mono text-sm text-white focus:border-violet-400 focus:outline-none tabular-nums"
+              onChange={(e) => {
+                setAdvancePaid(e.target.value);
+                setConfirmPendingDelivered(false);
+              }}
+              className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 font-mono text-sm text-white focus:border-violet-400 focus:outline-none tabular-nums disabled:opacity-60 disabled:cursor-not-allowed"
             />
           </div>
         </div>
@@ -301,11 +476,94 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
           <input
             id="detail-notes"
             type="text"
+            disabled={isReadOnlyLocked}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 text-sm text-white focus:border-violet-400 focus:outline-none"
+            className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 text-sm text-white focus:border-violet-400 focus:outline-none disabled:opacity-60 disabled:cursor-not-allowed"
           />
         </div>
+
+        {/* Add Payment option ONLY for Delivered jobs with pending balance (not anonymised) */}
+        {isDeliveredLocked && !isAnonymized && job.balanceAmount > 0 && (
+          <div className="rounded-2xl border border-emerald-500/35 bg-emerald-950/20 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs sm:text-sm font-semibold text-emerald-200">
+                Add Payment (Remaining Balance: {formatINR(job.balanceAmount)})
+              </p>
+              <button
+                type="button"
+                onClick={() => setAddPaymentInput(String(job.balanceAmount))}
+                className="text-xs font-mono text-emerald-300 hover:text-emerald-200 underline cursor-pointer"
+              >
+                Fill full {formatINR(job.balanceAmount)}
+              </button>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <label htmlFor="delivered-add-payment" className="sr-only">
+                Add remaining payment amount
+              </label>
+              <input
+                id="delivered-add-payment"
+                type="number"
+                min="1"
+                max={job.balanceAmount}
+                step="1"
+                value={addPaymentInput}
+                onChange={(e) => setAddPaymentInput(e.target.value)}
+                placeholder={`Amount (max ₹${job.balanceAmount})`}
+                className="flex-1 min-h-[44px] rounded-2xl border border-emerald-400/35 bg-black/50 px-4 font-mono text-sm text-white focus:border-emerald-400 focus:outline-none tabular-nums"
+              />
+              <button
+                type="button"
+                disabled={addingPayment}
+                onClick={handleAddDeliveredPayment}
+                className="min-h-[44px] rounded-2xl bg-emerald-600 hover:bg-emerald-500 px-5 text-sm font-semibold text-white transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                {addingPayment ? 'Saving...' : 'Add Payment'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Pending balance warning before marking Delivered */}
+        {isMarkingDeliveredWithPendingBalance && (
+          <div
+            role="alert"
+            className="rounded-2xl border border-amber-400/40 bg-amber-950/30 p-3.5 text-xs sm:text-sm text-amber-100 space-y-2.5"
+          >
+            <div className="flex items-start gap-2">
+              <ShieldAlert className="h-4 w-4 shrink-0 text-amber-300 mt-0.5" aria-hidden="true" />
+              <span>
+                Warning: Is job par abhi{' '}
+                <strong className="font-mono text-white">
+                  {formatINR(liveBilling.balanceAmount)}
+                </strong>{' '}
+                baki paisa pending hai. Delivered mark hone par status aur final cost lock ho
+                jayenge (baad me sirf remaining payment add ki ja sakegi).
+              </span>
+            </div>
+            {confirmPendingDelivered && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={commitSave}
+                  className="min-h-[40px] rounded-xl bg-amber-500 hover:bg-amber-400 px-4 text-xs font-semibold text-black transition cursor-pointer disabled:opacity-50"
+                >
+                  {saving ? 'Saving...' : 'Yes, Mark Delivered (Balance Pending)'}
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setConfirmPendingDelivered(false)}
+                  className="min-h-[40px] rounded-xl border border-white/15 px-4 text-xs text-[#d4d4dc] hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {feedback && (
           <div
@@ -325,62 +583,117 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-3 pt-2">
-          <button
-            type="submit"
-            disabled={saving}
-            className="min-h-[46px] rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-6 text-sm font-semibold text-white transition cursor-pointer disabled:opacity-50"
-          >
-            {saving ? 'Updating...' : 'Changes Save Karo'}
-          </button>
-
-          {liveBilling.balanceAmount > 0 && (
+        {!isReadOnlyLocked && (
+          <div className="flex flex-wrap items-center gap-3 pt-2">
             <button
-              type="button"
-              onClick={handleMarkPaid}
+              type="submit"
               disabled={saving}
-              className="min-h-[46px] rounded-2xl border border-emerald-500/40 bg-emerald-600/20 hover:bg-emerald-600/35 px-5 text-sm font-medium text-emerald-200 transition cursor-pointer"
+              className="min-h-[46px] rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-6 text-sm font-semibold text-white transition cursor-pointer disabled:opacity-50"
             >
-              Full Paid &amp; Delivered
+              {saving ? 'Updating...' : 'Changes Save Karo'}
             </button>
-          )}
-        </div>
+
+            {liveBilling.balanceAmount > 0 && (
+              <button
+                type="button"
+                onClick={handleMarkPaid}
+                disabled={saving}
+                className="min-h-[46px] rounded-2xl border border-emerald-500/40 bg-emerald-600/20 hover:bg-emerald-600/35 px-5 text-sm font-medium text-emerald-200 transition cursor-pointer"
+              >
+                Full Paid &amp; Delivered
+              </button>
+            )}
+          </div>
+        )}
       </form>
 
-      {/* DPDP Customer Data Erasure Control */}
-      <div className="no-print rw-glass rounded-3xl p-6 flex flex-wrap items-center justify-between gap-4 border-rose-500/20">
-        <div>
-          <h3 className="text-sm font-semibold text-white">DPDP Act: Delete Customer Data</h3>
-          <p className="text-xs text-[#9b9ba8] mt-1">
-            Customer request par is job card ka naam, phone aur photo permanently delete karein.
-          </p>
+      {/* DPDP Customer Data Erasure Control (only allowed when Delivered or Cancelled) */}
+      <div className="no-print rw-glass rounded-3xl p-6 space-y-4 border-rose-500/20">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h3 className="text-sm font-semibold text-white">DPDP Act: Delete Customer Data</h3>
+            <p className="text-xs text-[#9b9ba8] mt-1">
+              {isAnonymized
+                ? 'Customer ka naam, phone aur photo permanently remove ho chuka hai. Anonymised job record proof ke liye safe hai.'
+                : deleteEligibility.ok
+                ? 'Customer request par sirf naam, phone aur photo permanently delete karein (Job ID, device, status aur bill record proof ke liye safe rahega).'
+                : 'Customer data sirf Delivered ya Cancelled job par hi delete kiya ja sakta hai.'}
+            </p>
+          </div>
+
+          {isAnonymized ? (
+            <span className="inline-flex items-center gap-2 min-h-[40px] rounded-full border border-amber-400/35 bg-amber-950/35 px-4 text-xs font-semibold text-amber-200">
+              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+              <span>
+                Customer data deleted{deletedDateLabel ? ` (${deletedDateLabel})` : ''}
+              </span>
+            </span>
+          ) : !deleteEligibility.ok ? (
+            <button
+              type="button"
+              disabled
+              className="inline-flex items-center gap-2 min-h-[42px] rounded-full border border-white/10 bg-white/[0.03] px-4 text-xs font-semibold text-[#7d7d8c] opacity-60 cursor-not-allowed"
+            >
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
+              <span>Delete Customer Data</span>
+            </button>
+          ) : !confirmDelete ? (
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmDelete(true);
+                setDeleteConfirmText('');
+              }}
+              className="inline-flex items-center gap-2 min-h-[42px] rounded-full border border-rose-500/35 bg-rose-950/30 hover:bg-rose-900/45 px-4 text-xs font-semibold text-rose-200 transition cursor-pointer"
+            >
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
+              <span>Delete Customer Data</span>
+            </button>
+          ) : null}
         </div>
 
-        {!confirmDelete ? (
-          <button
-            type="button"
-            onClick={() => setConfirmDelete(true)}
-            className="inline-flex items-center gap-2 min-h-[42px] rounded-full border border-rose-500/35 bg-rose-950/30 hover:bg-rose-900/45 px-4 text-xs font-semibold text-rose-200 transition cursor-pointer"
-          >
-            <Trash2 className="h-4 w-4" aria-hidden="true" />
-            <span>Delete Customer Data</span>
-          </button>
-        ) : (
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleDeleteConfirm}
-              className="min-h-[42px] rounded-full bg-rose-600 hover:bg-rose-500 px-4 text-xs font-semibold text-white transition cursor-pointer"
-            >
-              Confirm Permanent Delete
-            </button>
-            <button
-              type="button"
-              onClick={() => setConfirmDelete(false)}
-              className="min-h-[42px] rounded-full border border-white/15 px-4 text-xs text-[#b4b4c0] hover:text-white cursor-pointer"
-            >
-              Cancel
-            </button>
+        {!isAnonymized && deleteEligibility.ok && confirmDelete && (
+          <div className="rounded-2xl border border-rose-500/35 bg-rose-950/25 p-4 space-y-3">
+            <p className="text-xs text-rose-100 leading-relaxed">
+              Confirm karne ke liye niche <strong className="font-mono text-white">DELETE</strong>{' '}
+              type karein. Sirf customer naam, phone aur photo delete honge; {job.jobCode} ka job
+              proof record bana rahega.
+            </p>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+              <label htmlFor="dpdp-delete-confirm-input" className="sr-only">
+                Type DELETE to confirm deleting customer data
+              </label>
+              <input
+                id="dpdp-delete-confirm-input"
+                type="text"
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+                placeholder="Type DELETE"
+                autoComplete="off"
+                className="min-h-[42px] flex-1 rounded-2xl border border-rose-400/40 bg-black/50 px-4 font-mono text-xs sm:text-sm text-white placeholder:text-[#6e6e7d] focus:border-rose-400 focus:outline-none"
+              />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!isConfirmDeletePhraseValid(deleteConfirmText) || deletingData}
+                  onClick={handleDeleteConfirm}
+                  className="min-h-[42px] rounded-full bg-rose-600 hover:bg-rose-500 px-4 text-xs font-semibold text-white transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                >
+                  {deletingData ? 'Deleting...' : 'Confirm Permanent Delete'}
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingData}
+                  onClick={() => {
+                    setConfirmDelete(false);
+                    setDeleteConfirmText('');
+                  }}
+                  className="min-h-[42px] rounded-full border border-white/15 px-4 text-xs text-[#b4b4c0] hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
           </div>
         )}
       </div>
@@ -395,3 +708,4 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
     </div>
   );
 };
+
