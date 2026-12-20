@@ -34,6 +34,7 @@ export interface ShopProfile {
   plan: PlanTier;
   planExpiresAt: string | null;
   planValidUntil: string | null;
+  welcomeCodeUsed: boolean;
   dpdpConsentAt: string;
   nextJobNumber: number;
   createdAt: string;

@@ -177,6 +177,7 @@ function mapShopRow(row: Record<string, unknown>, email: string): ShopProfile {
         : typeof row.plan_valid_until === 'string'
         ? row.plan_valid_until
         : null,
+    welcomeCodeUsed: Boolean(row.welcome_code_used),
     dpdpConsentAt:
       typeof row.dpdp_consent_at === 'string'
         ? row.dpdp_consent_at
@@ -283,7 +284,7 @@ export async function getShopByOwnerId(
 
   const { data, error } = await supabase
     .from('shops')
-    .select('*')
+    .select('*, welcome_code_used')
     .eq('owner_id', user.id)
     .maybeSingle();
 

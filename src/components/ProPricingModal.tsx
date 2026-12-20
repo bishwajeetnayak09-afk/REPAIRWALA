@@ -18,12 +18,13 @@ import {
   startProUpgradeCheckout,
   type PaymentPhase,
 } from '../lib/razorpayPayment';
+import { WelcomeCodeSection } from './WelcomeCodeSection';
 
 interface ProPricingModalProps {
   shop?: ShopProfile | null;
   monthlyJobCount?: number;
   onRefreshShop?: () => Promise<ShopProfile | null>;
-  onPlanSynced?: (plan: PlanTier, planExpiresAt: string | null) => void;
+  onPlanSynced?: (plan: PlanTier, planExpiresAt: string | null, welcomeCodeUsed?: boolean) => void;
   onNavigate?: (route: AppRoute) => void;
   onClose: () => void;
 }
@@ -99,7 +100,7 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
         // Refetch strictly (plan, plan_expires_at) from Supabase and sync UI state immediately
         const freshPlan = await refetchShopPlanStatus(shop.id);
         if (freshPlan && onPlanSynced) {
-          onPlanSynced(freshPlan.plan, freshPlan.planExpiresAt);
+          onPlanSynced(freshPlan.plan, freshPlan.planExpiresAt, freshPlan.welcomeCodeUsed);
         }
         if (onRefreshShop) {
           // Non-blocking full shop refresh; never stalls spinner
@@ -307,6 +308,13 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
               <p className="text-[11px] text-center text-[#a1a1b0] leading-relaxed">
                 One-time payment for 30 days. No auto-debit, renew manually whenever you want.
               </p>
+
+              <WelcomeCodeSection
+                shop={shop}
+                onRefreshShop={onRefreshShop}
+                onPlanSynced={onPlanSynced}
+                compact
+              />
             </div>
           </div>
         </div>

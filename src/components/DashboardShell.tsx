@@ -47,7 +47,7 @@ interface DashboardShellProps {
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
   onDeleteJob: (jobId: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   onRefreshShop: () => Promise<ShopProfile | null>;
-  onPlanSynced: (plan: PlanTier, planExpiresAt: string | null) => void;
+  onPlanSynced: (plan: PlanTier, planExpiresAt: string | null, welcomeCodeUsed?: boolean) => void;
   onShopUpdated: (shop: ShopProfile) => void;
   onJobsCleared: () => void;
   onLogout: () => void;
@@ -277,6 +277,8 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               jobs={jobs}
               monthlyJobCount={monthlyJobCount}
               onOpenProModal={() => setShowProModal(true)}
+              onRefreshShop={onRefreshShop}
+              onPlanSynced={onPlanSynced}
               onShopUpdated={onShopUpdated}
               onJobsCleared={onJobsCleared}
               onLogout={onLogout}

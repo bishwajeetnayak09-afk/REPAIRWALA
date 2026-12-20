@@ -54,19 +54,23 @@ function withTimeout<T>(promise: Promise<T>, ms: number, timeoutMessage: string)
 }
 
 /**
- * Fetches strictly (plan, plan_expires_at) from public.shops with a timeout
- * so the UI updates immediately after verify_payment without requiring a page refresh.
+ * Fetches strictly (plan, plan_expires_at, welcome_code_used) from public.shops with a timeout
+ * so the UI updates immediately after verify_payment or welcome code redemption without requiring a page refresh.
  */
 export async function refetchShopPlanStatus(
   shopId: string,
-): Promise<{ plan: PlanTier; planExpiresAt: string | null } | null> {
+): Promise<{ plan: PlanTier; planExpiresAt: string | null; welcomeCodeUsed: boolean } | null> {
   const supabase = getSupabaseClient();
   if (!supabase || !shopId) return null;
 
   try {
     const { data, error } = await withTimeout(
       Promise.resolve(
-        supabase.from('shops').select('plan, plan_expires_at').eq('id', shopId).maybeSingle(),
+        supabase
+          .from('shops')
+          .select('plan, plan_expires_at, welcome_code_used')
+          .eq('id', shopId)
+          .maybeSingle(),
       ),
       REFETCH_TIMEOUT_MS,
       'Plan refetch timeout',
@@ -75,7 +79,8 @@ export async function refetchShopPlanStatus(
     const plan: PlanTier =
       typeof data.plan === 'string' && data.plan.trim().toLowerCase() === 'pro' ? 'pro' : 'free';
     const planExpiresAt = typeof data.plan_expires_at === 'string' ? data.plan_expires_at : null;
-    return { plan, planExpiresAt };
+    const welcomeCodeUsed = Boolean(data.welcome_code_used);
+    return { plan, planExpiresAt, welcomeCodeUsed };
   } catch {
     return null;
   }

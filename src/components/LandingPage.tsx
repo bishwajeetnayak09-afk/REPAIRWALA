@@ -25,6 +25,7 @@ import { TiltCard } from './TiltCard';
 import { PWAInstallButton } from './PWAControls';
 import { ProPricingModal } from './ProPricingModal';
 import { Hero3DShowcase } from './Hero3DShowcase';
+import { WelcomeCodeSection } from './WelcomeCodeSection';
 
 const HERO_MOTOR_IMG = '/src/assets/images/hero_electric_motor_1797757616926.jpg';
 const MACRO_MOTOR_IMG = '/src/assets/images/feature_workshop_motor_1797757617133.jpg';
@@ -34,7 +35,7 @@ interface LandingPageProps {
   isAuthenticated: boolean;
   activeShop?: ShopProfile | null;
   onRefreshShop?: () => Promise<ShopProfile | null>;
-  onPlanSynced?: (plan: PlanTier, planExpiresAt: string | null) => void;
+  onPlanSynced?: (plan: PlanTier, planExpiresAt: string | null, welcomeCodeUsed?: boolean) => void;
   onNavigate: (route: AppRoute) => void;
 }
 
@@ -502,6 +503,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   {proExpired ? 'Renew Pro ₹99' : 'Pro lo'}
                 </button>
               )}
+
+              <WelcomeCodeSection
+                shop={activeShop}
+                onRefreshShop={onRefreshShop}
+                onPlanSynced={onPlanSynced}
+              />
             </TiltCard>
           </div>
         </section>

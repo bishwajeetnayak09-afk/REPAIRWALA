@@ -219,11 +219,22 @@ export default function App() {
     return null;
   }, [authUser]);
 
-  const handlePlanSynced = useCallback((plan: PlanTier, planExpiresAt: string | null) => {
-    setShop((prev) =>
-      prev ? { ...prev, plan, planExpiresAt, planValidUntil: planExpiresAt } : prev,
-    );
-  }, []);
+  const handlePlanSynced = useCallback(
+    (plan: PlanTier, planExpiresAt: string | null, welcomeCodeUsed?: boolean) => {
+      setShop((prev) =>
+        prev
+          ? {
+              ...prev,
+              plan,
+              planExpiresAt,
+              planValidUntil: planExpiresAt,
+              ...(typeof welcomeCodeUsed === 'boolean' ? { welcomeCodeUsed } : {}),
+            }
+          : prev,
+      );
+    },
+    [],
+  );
 
   const handleLogout = async () => {
     await logoutShop();

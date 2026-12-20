@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { CheckCircle2, CreditCard, Download, LogOut, ShieldCheck, Trash2 } from 'lucide-react';
-import type { JobCard, ShopProfile } from '../types/domain';
+import type { JobCard, PlanTier, ShopProfile } from '../types/domain';
 import {
   FREE_PLAN_JOB_LIMIT,
   PRO_FIRST_MONTH_PRICE_INR,
@@ -15,12 +15,15 @@ import {
 import { evaluateMonthlyJobLimit } from '../utils/security';
 import { PWAInstallButton } from './PWAControls';
 import { TiltCard } from './TiltCard';
+import { WelcomeCodeSection } from './WelcomeCodeSection';
 
 interface SettingsViewProps {
   shop: ShopProfile;
   jobs: JobCard[];
   monthlyJobCount: number;
   onOpenProModal: () => void;
+  onRefreshShop?: () => Promise<ShopProfile | null>;
+  onPlanSynced?: (plan: PlanTier, planExpiresAt: string | null, welcomeCodeUsed?: boolean) => void;
   onShopUpdated: (shop: ShopProfile) => void;
   onJobsCleared: () => void;
   onLogout: () => void;
@@ -31,6 +34,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   jobs,
   monthlyJobCount,
   onOpenProModal,
+  onRefreshShop,
+  onPlanSynced,
   onShopUpdated,
   onJobsCleared,
   onLogout,
@@ -229,6 +234,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             One-time payment for 30 days. No auto-debit, renew manually whenever you want.
           </p>
         </div>
+
+        <WelcomeCodeSection
+          shop={shop}
+          onRefreshShop={onRefreshShop}
+          onPlanSynced={onPlanSynced}
+        />
       </TiltCard>
 
       {/* DPDP Controls & PWA Install */}
