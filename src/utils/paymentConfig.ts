@@ -22,7 +22,7 @@ export function resolvePaymentConfig(env: {
 
   const noticeText =
     razorpayEnabled || dodoEnabled
-      ? 'Pro upgrade (₹299/month) sirf server-side webhook verification ke baad activate hota hai.'
+      ? 'Pro upgrade (₹49 pehle month, phir ₹99/month) sirf server-side webhook verification ke baad activate hota hai.'
       : 'Payment jald aa raha hai';
 
   return {

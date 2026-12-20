@@ -112,9 +112,13 @@ export interface PaymentIntentRecord {
   createdAt: string;
 }
 
-export const FREE_PLAN_JOB_LIMIT = 30;
-export const PRO_PLAN_PRICE_INR = 299;
-export const PRO_PLAN_PRICE_PAISE = 29900;
+export const FREE_PLAN_JOB_LIMIT = 50;
+export const PRO_PLAN_PRICE_INR = 99;
+export const PRO_PLAN_PRICE_PAISE = 9900;
+export const PRO_FIRST_MONTH_PRICE_INR = 49;
+export const PRO_FIRST_MONTH_PRICE_PAISE = 4900;
+export const FREE_LIMIT_REACHED_MESSAGE =
+  'Is month ke 50 free job khatam ho gaye. Pro lo Rs 49 pehle month me, phir Rs 99/month.';
 export const JOB_STATUS_ORDER: readonly JobStatus[] = [
   'Pending',
   'Repairing',

@@ -12,6 +12,7 @@ import type {
   UserRole,
 } from '../types/domain';
 import {
+  FREE_LIMIT_REACHED_MESSAGE,
   FREE_PLAN_JOB_LIMIT,
   ITEM_CATEGORIES,
   JOB_STATUS_ORDER,
@@ -24,6 +25,7 @@ import {
 } from './supabase';
 import {
   calculateJobBilling,
+  countJobsInCalendarMonth,
   evaluateRateLimit,
   formatJobCode,
   isValidCategory,
@@ -539,10 +541,12 @@ export async function createJobCard(
   if (!existingRes.ok) return existingRes;
 
   const existingJobs = existingRes.jobs;
-  if (shop.plan === 'free' && existingJobs.length >= FREE_PLAN_JOB_LIMIT) {
+  const effectivePlan = shop.plan === 'pro' ? 'pro' : 'free';
+  const monthlyJobCount = countJobsInCalendarMonth(existingJobs);
+  if (effectivePlan === 'free' && monthlyJobCount >= FREE_PLAN_JOB_LIMIT) {
     return {
       ok: false,
-      error: `Free plan limit (${FREE_PLAN_JOB_LIMIT} jobs) poori ho gayi. Pro plan (Rs 299/month) activate karein.`,
+      error: FREE_LIMIT_REACHED_MESSAGE,
     };
   }
 

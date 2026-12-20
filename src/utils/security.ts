@@ -3,9 +3,10 @@ import type {
   ItemCategory,
   JobCard,
   JobStatus,
+  PlanTier,
   RateLimitState,
 } from '../types/domain';
-import { ITEM_CATEGORIES, JOB_STATUS_ORDER } from '../types/domain';
+import { FREE_PLAN_JOB_LIMIT, ITEM_CATEGORIES, JOB_STATUS_ORDER } from '../types/domain';
 
 const MAX_MONETARY_AMOUNT = 1_000_000;
 export const MAX_LOGIN_ATTEMPTS = 5;
@@ -415,4 +416,58 @@ export function computeDashboardStats(jobs: readonly JobCard[], todayIsoDate: st
 
 export function isValidCategory(value: string): value is ItemCategory {
   return ITEM_CATEGORIES.includes(value as ItemCategory);
+}
+
+/** Counts jobs created within the current calendar month (local time). */
+export function countJobsInCalendarMonth(
+  jobs: readonly Pick<JobCard, 'createdAt'>[],
+  referenceDate: Date = new Date(),
+): number {
+  const targetYear = referenceDate.getFullYear();
+  const targetMonth = referenceDate.getMonth();
+  let count = 0;
+
+  for (const job of jobs) {
+    if (!job.createdAt) continue;
+    const parsed = new Date(job.createdAt);
+    if (Number.isNaN(parsed.getTime())) continue;
+    if (parsed.getFullYear() === targetYear && parsed.getMonth() === targetMonth) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+/** Authoritative monthly free-plan quota evaluator (default free = 50 jobs/month). */
+export function evaluateMonthlyJobLimit(
+  plan: PlanTier | string | null | undefined,
+  monthlyJobCount: number,
+  limit = FREE_PLAN_JOB_LIMIT,
+): {
+  isPro: boolean;
+  allowed: boolean;
+  limitReached: boolean;
+  remaining: number;
+  usageLabel: string;
+} {
+  const normalizedPlan: PlanTier = plan === 'pro' ? 'pro' : 'free';
+  if (normalizedPlan === 'pro') {
+    return {
+      isPro: true,
+      allowed: true,
+      limitReached: false,
+      remaining: Number.POSITIVE_INFINITY,
+      usageLabel: 'Pro plan: Unlimited',
+    };
+  }
+
+  const safeCount = Math.max(0, Math.floor(Number.isFinite(monthlyJobCount) ? monthlyJobCount : 0));
+  const limitReached = safeCount >= limit;
+  return {
+    isPro: false,
+    allowed: !limitReached,
+    limitReached,
+    remaining: Math.max(0, limit - safeCount),
+    usageLabel: `Free plan: ${safeCount}/${limit} jobs this month`,
+  };
 }

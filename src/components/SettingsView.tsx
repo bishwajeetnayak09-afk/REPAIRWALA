@@ -1,21 +1,26 @@
 import React, { useState } from 'react';
 import { CheckCircle2, CreditCard, Download, LogOut, ShieldCheck, Trash2 } from 'lucide-react';
-import type { JobCard, PaymentIntentRecord, ShopProfile } from '../types/domain';
-import { FREE_PLAN_JOB_LIMIT, PRO_PLAN_PRICE_INR } from '../types/domain';
+import type { JobCard, ShopProfile } from '../types/domain';
 import {
-  createProPaymentIntent,
+  FREE_PLAN_JOB_LIMIT,
+  PRO_FIRST_MONTH_PRICE_INR,
+  PRO_PLAN_PRICE_INR,
+} from '../types/domain';
+import {
   exportShopDataJson,
   getStorageModeLabel,
   updateShopProfile,
   wipeAllShopJobs,
 } from '../lib/repository';
+import { evaluateMonthlyJobLimit } from '../utils/security';
 import { PWAInstallButton } from './PWAControls';
 import { TiltCard } from './TiltCard';
-import { resolvePaymentConfig } from '../utils/paymentConfig';
 
 interface SettingsViewProps {
   shop: ShopProfile;
   jobs: JobCard[];
+  monthlyJobCount: number;
+  onOpenProModal: () => void;
   onShopUpdated: (shop: ShopProfile) => void;
   onJobsCleared: () => void;
   onLogout: () => void;
@@ -24,6 +29,8 @@ interface SettingsViewProps {
 export const SettingsView: React.FC<SettingsViewProps> = ({
   shop,
   jobs,
+  monthlyJobCount,
+  onOpenProModal,
   onShopUpdated,
   onJobsCleared,
   onLogout,
@@ -33,8 +40,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [phone, setPhone] = useState(shop.phone);
   const [address, setAddress] = useState(shop.address);
   const [profileMsg, setProfileMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-  const [paymentIntent, setPaymentIntent] = useState<PaymentIntentRecord | null>(null);
   const [confirmWipe, setConfirmWipe] = useState(false);
+
+  const planUsage = evaluateMonthlyJobLimit(shop.plan, monthlyJobCount, FREE_PLAN_JOB_LIMIT);
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -51,19 +59,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     } else {
       setProfileMsg({ type: 'err', text: res.error });
     }
-  };
-
-  const paymentConfig = resolvePaymentConfig({
-    VITE_PAYMENT_PROVIDER: import.meta.env?.VITE_PAYMENT_PROVIDER,
-    VITE_RAZORPAY_KEY_ID: import.meta.env?.VITE_RAZORPAY_KEY_ID,
-  });
-
-  const handleStartUpgrade = (provider: 'razorpay' | 'dodo') => {
-    if (provider === 'razorpay' && !paymentConfig.razorpayEnabled) return;
-    if (provider === 'dodo' && !paymentConfig.dodoEnabled) return;
-    // Creates an idempotent payment intent — NEVER unlocks Pro plan on frontend!
-    const intent = createProPaymentIntent(provider);
-    setPaymentIntent(intent);
   };
 
   const handleExportData = () => {
@@ -181,77 +176,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </form>
       </TiltCard>
 
-      {/* Subscription & Webhook-Verified Payment Architecture */}
+      {/* Plan & Billing */}
       <TiltCard maxTilt={1.5} className="p-6 sm:p-8 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-display text-lg font-semibold text-white">Plan &amp; Billing</h2>
-            <p className="text-sm text-[#9b9ba8] mt-1">
-              Current Plan:{' '}
-              <strong className="text-white uppercase">{shop.plan}</strong> ·{' '}
-              <span className="font-mono tabular-nums">
-                {jobs.length}/{shop.plan === 'free' ? FREE_PLAN_JOB_LIMIT : '∞'}
-              </span>{' '}
-              jobs used
+            <p className="text-sm text-[#c8c8d4] mt-1 font-mono tabular-nums">
+              {planUsage.usageLabel}
             </p>
           </div>
           <CreditCard className="h-6 w-6 text-violet-300" aria-hidden="true" />
         </div>
 
-        {!paymentConfig.razorpayEnabled && !paymentConfig.dodoEnabled ? (
-          <div
-            role="status"
-            className="rounded-2xl border border-violet-500/25 bg-violet-950/20 p-4 text-sm text-[#e4e4ee]"
-          >
-            <p className="font-semibold text-white">Payment jald aa raha hai</p>
-            <p className="text-xs text-[#a9a9b8] mt-1">
-              Abhi payment gateway disabled hai. Backend: {getStorageModeLabel()}.
-            </p>
-          </div>
-        ) : (
-          <p className="text-xs sm:text-sm text-[#a9a9b8] leading-relaxed">
-            Security rule: Pro plan (₹{PRO_PLAN_PRICE_INR}/month) kabhi bhi frontend button click se
-            unlock nahi hota. Real payment sirf server-side HMAC webhook verify (Razorpay / Dodo
-            Payments) aur idempotency check ke baad active hota hai.
+        <div className="rounded-2xl border border-violet-500/25 bg-violet-950/20 p-4 text-sm text-[#e4e4ee] space-y-1">
+          <p className="font-semibold text-white">
+            Pro Offer: Rs {PRO_FIRST_MONTH_PRICE_INR} first month, phir Rs {PRO_PLAN_PRICE_INR}/month (50% OFF)
           </p>
-        )}
+          <p className="text-xs text-[#a9a9b8]">
+            Payment jald aa raha hai · Backend: {getStorageModeLabel()}. Purane job cards kabhi
+            delete ya hide nahi hote.
+          </p>
+        </div>
 
         <div className="flex flex-wrap gap-3">
           <button
             type="button"
-            disabled={!paymentConfig.razorpayEnabled}
-            onClick={() => handleStartUpgrade('razorpay')}
-            className="min-h-[44px] rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-5 text-sm font-semibold text-white transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:from-violet-600 disabled:hover:to-blue-600"
+            onClick={onOpenProModal}
+            className="min-h-[44px] rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-6 text-sm font-semibold text-white transition cursor-pointer"
           >
-            {paymentConfig.razorpayEnabled
-              ? 'Upgrade via Razorpay (₹299/mo)'
-              : 'Payment jald aa raha hai'}
+            {planUsage.isPro ? 'Plans Dekho' : 'Pro lo'}
           </button>
-          {paymentConfig.dodoEnabled && (
-            <button
-              type="button"
-              onClick={() => handleStartUpgrade('dodo')}
-              className="min-h-[44px] rounded-2xl border border-white/15 bg-white/[0.05] hover:bg-white/[0.1] px-5 text-sm font-medium text-white transition cursor-pointer"
-            >
-              Prepare Dodo Intent (₹299/mo)
-            </button>
-          )}
         </div>
-
-        {paymentIntent && (
-          <div className="rounded-2xl border border-violet-500/30 bg-violet-950/25 p-4 text-xs space-y-1.5 text-[#d4d4dc]">
-            <p className="font-semibold text-white">Idempotent Checkout Intent Created</p>
-            <p className="font-mono break-all">Key: {paymentIntent.idempotencyKey}</p>
-            <p className="font-mono">
-              Provider: {paymentIntent.provider} · Amount: ₹{paymentIntent.amountPaise / 100} · Status:{' '}
-              {paymentIntent.status}
-            </p>
-            <p className="text-[#a1a1b0] pt-1">
-              Connect Supabase Edge Function <span className="font-mono">payment-webhook</span> with
-              your live Razorpay/Dodo webhook secret to auto-verify and activate Pro.
-            </p>
-          </div>
-        )}
       </TiltCard>
 
       {/* DPDP Controls & PWA Install */}

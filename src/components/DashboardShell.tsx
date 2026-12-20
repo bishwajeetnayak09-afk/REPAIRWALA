@@ -23,6 +23,8 @@ import {
   buildWhatsAppUrl,
   calculateJobBilling,
   computeDashboardStats,
+  countJobsInCalendarMonth,
+  evaluateMonthlyJobLimit,
   formatINR,
 } from '../utils/security';
 import { computeNextJobNo } from '../lib/repository';
@@ -30,6 +32,7 @@ import { TiltCard } from './TiltCard';
 import { CreateJobView } from './CreateJobView';
 import { JobDetailView } from './JobDetailView';
 import { SettingsView } from './SettingsView';
+import { ProPricingModal } from './ProPricingModal';
 
 interface DashboardShellProps {
   route: AppRoute;
@@ -64,9 +67,15 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('All');
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [showProModal, setShowProModal] = useState(false);
 
   const todayIso = new Date().toISOString().slice(0, 10);
   const stats = useMemo(() => computeDashboardStats(jobs, todayIso), [jobs, todayIso]);
+  const monthlyJobCount = useMemo(() => countJobsInCalendarMonth(jobs), [jobs]);
+  const planUsage = useMemo(
+    () => evaluateMonthlyJobLimit(shop.plan, monthlyJobCount, FREE_PLAN_JOB_LIMIT),
+    [shop.plan, monthlyJobCount],
+  );
 
   const selectedJob = useMemo(
     () => (selectedJobId ? jobs.find((j) => j.id === selectedJobId) ?? null : null),
@@ -174,12 +183,19 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
         </div>
 
         <div className="space-y-3 border-t border-white/[0.08] pt-4">
-          <div className="text-xs text-[#8f8fa0]">
+          <div className="text-xs text-[#8f8fa0] space-y-1">
             <p className="text-white font-medium truncate">{shop.ownerName}</p>
-            <p className="font-mono mt-0.5 tabular-nums">
-              {shop.plan.toUpperCase()} · {jobs.length}/{shop.plan === 'free' ? FREE_PLAN_JOB_LIMIT : '∞'} jobs
-            </p>
+            <p className="font-mono tabular-nums text-[#b4b4c0]">{planUsage.usageLabel}</p>
           </div>
+          {!planUsage.isPro && (
+            <button
+              type="button"
+              onClick={() => setShowProModal(true)}
+              className="w-full min-h-[38px] rounded-xl bg-gradient-to-r from-violet-600/85 to-blue-600/85 hover:from-violet-500 hover:to-blue-500 px-3 text-xs font-semibold text-white transition cursor-pointer"
+            >
+              Pro lo · ₹49 1st mo
+            </button>
+          )}
           <button
             type="button"
             onClick={onLogout}
@@ -225,6 +241,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
             <CreateJobView
               shop={shop}
               currentJobCount={jobs.length}
+              monthlyJobCount={monthlyJobCount}
               nextJobCode={computeNextJobNo(jobs)}
               onSubmitJob={async (input) => {
                 const res = await onCreateJob(input);
@@ -233,12 +250,15 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                 }
                 return res;
               }}
+              onOpenProModal={() => setShowProModal(true)}
               onCancel={() => handleNavClick('/dashboard')}
             />
           ) : route === '/dashboard/settings' ? (
             <SettingsView
               shop={shop}
               jobs={jobs}
+              monthlyJobCount={monthlyJobCount}
+              onOpenProModal={() => setShowProModal(true)}
               onShopUpdated={onShopUpdated}
               onJobsCleared={onJobsCleared}
               onLogout={onLogout}
@@ -463,15 +483,29 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                   <h1 className="font-display text-2xl sm:text-4xl font-bold text-white mt-1">
                     {displayShopName}
                   </h1>
+                  <p className="mt-1.5 font-mono text-xs sm:text-sm text-[#b4b4c0] tabular-nums">
+                    {planUsage.usageLabel}
+                  </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleNavClick('/dashboard/new')}
-                  className="inline-flex items-center gap-2 min-h-[46px] rounded-full bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-6 text-sm font-semibold text-white shadow-[0_12px_32px_-8px_rgba(124,58,237,0.6)] transition cursor-pointer whitespace-nowrap"
-                >
-                  <Plus className="h-4 w-4" aria-hidden="true" />
-                  <span>Naya Kaam Add Karo</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {!planUsage.isPro && (
+                    <button
+                      type="button"
+                      onClick={() => setShowProModal(true)}
+                      className="inline-flex items-center justify-center min-h-[46px] rounded-full border border-violet-400/40 bg-violet-600/15 hover:bg-violet-600/30 px-5 text-sm font-semibold text-violet-100 transition cursor-pointer whitespace-nowrap"
+                    >
+                      Pro lo
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleNavClick('/dashboard/new')}
+                    className="inline-flex items-center gap-2 min-h-[46px] rounded-full bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-6 text-sm font-semibold text-white shadow-[0_12px_32px_-8px_rgba(124,58,237,0.6)] transition cursor-pointer whitespace-nowrap"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    <span>Naya Kaam Add Karo</span>
+                  </button>
+                </div>
               </div>
 
               {/* 4 KPI Floating Glass Cards (Zero Dummy Data: starts 0, 0, 0, ₹0) */}
@@ -606,6 +640,14 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
           );
         })}
       </nav>
+
+      {showProModal && (
+        <ProPricingModal
+          currentPlan={shop.plan}
+          monthlyJobCount={monthlyJobCount}
+          onClose={() => setShowProModal(false)}
+        />
+      )}
     </div>
   );
 };

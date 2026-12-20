@@ -102,7 +102,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
               <section>
                 <h2 className="text-lg font-semibold text-white mb-2">3. Plans &amp; Fair Usage</h2>
                 <p>
-                  Free plan me 30 job cards included hain. Pro plan (₹299/month) unlimited job cards aur cloud sync unlock karta hai. Subscription sirf verified payment gateway webhook (Razorpay / Dodo Payments) ke baad active hoti hai.
+                  Free plan me 50 jobs per month included hain. Pro plan (₹49 first month, phir ₹99/month) unlimited job cards aur cloud sync unlock karta hai. Subscription sirf verified payment gateway webhook (Razorpay / Dodo Payments) ke baad active hoti hai.
                 </p>
               </section>
               <section>
@@ -119,7 +119,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
               <section>
                 <h2 className="text-lg font-semibold text-white mb-2">1. Monthly Subscription Cancellation</h2>
                 <p>
-                  Aap apna RepairWala Pro plan (₹299/month) kabhi bhi cancel kar sakte hain. Cancel karne par current billing cycle ke end tak Pro features active rahenge aur agle mahine auto-charge nahi hoga.
+                  Aap apna RepairWala Pro plan (₹49 first month, phir ₹99/month) kabhi bhi cancel kar sakte hain. Cancel karne par current billing cycle ke end tak Pro features active rahenge aur agle mahine auto-charge nahi hoga.
                 </p>
               </section>
               <section>

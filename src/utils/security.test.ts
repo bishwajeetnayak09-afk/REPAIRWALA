@@ -4,6 +4,8 @@ import {
   buildWhatsAppUrl,
   calculateJobBilling,
   computeDashboardStats,
+  countJobsInCalendarMonth,
+  evaluateMonthlyJobLimit,
   evaluateRateLimit,
   formatJobCode,
   isValidEmail,
@@ -202,4 +204,39 @@ test('dashboard stats & WhatsApp builder handle zero and populated states accura
   assert.ok(waUrl.startsWith('https://wa.me/919876543210?text='));
   assert.ok(decodeURIComponent(waUrl).includes('900'));
   assert.ok(!decodeURIComponent(waUrl).includes('99999'));
+});
+
+test('monthly job counter and free/pro plan limit evaluator work per calendar month', () => {
+  const ref = new Date(2026, 11, 20, 12, 0, 0); // Dec 2026 local
+  const jobs = [
+    { createdAt: new Date(2026, 10, 30, 23, 59, 0).toISOString() }, // Nov 2026 - excluded
+    { createdAt: new Date(2025, 11, 15, 10, 0, 0).toISOString() }, // Dec 2025 - excluded
+    { createdAt: new Date(2026, 11, 1, 0, 5, 0).toISOString() }, // Dec 2026 - included
+    { createdAt: new Date(2026, 11, 20, 8, 30, 0).toISOString() }, // Dec 2026 - included
+    { createdAt: 'not-a-date' }, // invalid - safely ignored
+  ];
+
+  assert.equal(countJobsInCalendarMonth(jobs, ref), 2);
+
+  const freeOk = evaluateMonthlyJobLimit('free', 12, 50);
+  assert.equal(freeOk.allowed, true);
+  assert.equal(freeOk.limitReached, false);
+  assert.equal(freeOk.remaining, 38);
+  assert.equal(freeOk.usageLabel, 'Free plan: 12/50 jobs this month');
+
+  const freeBlocked = evaluateMonthlyJobLimit('free', 50, 50);
+  assert.equal(freeBlocked.allowed, false);
+  assert.equal(freeBlocked.limitReached, true);
+  assert.equal(freeBlocked.remaining, 0);
+  assert.equal(freeBlocked.usageLabel, 'Free plan: 50/50 jobs this month');
+
+  const proUnlimited = evaluateMonthlyJobLimit('pro', 120, 50);
+  assert.equal(proUnlimited.allowed, true);
+  assert.equal(proUnlimited.limitReached, false);
+  assert.equal(proUnlimited.usageLabel, 'Pro plan: Unlimited');
+
+  // Unknown/null defaults to free
+  const defaultFree = evaluateMonthlyJobLimit(undefined, 50, 50);
+  assert.equal(defaultFree.isPro, false);
+  assert.equal(defaultFree.allowed, false);
 });

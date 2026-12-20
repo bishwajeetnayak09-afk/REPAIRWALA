@@ -1,9 +1,14 @@
 import React, { useRef, useState } from 'react';
 import { Camera, CheckCircle2, ShieldAlert, UploadCloud, X } from 'lucide-react';
 import type { CreateJobInput, ItemCategory, ShopProfile } from '../types/domain';
-import { FREE_PLAN_JOB_LIMIT, ITEM_CATEGORIES } from '../types/domain';
+import {
+  FREE_LIMIT_REACHED_MESSAGE,
+  FREE_PLAN_JOB_LIMIT,
+  ITEM_CATEGORIES,
+} from '../types/domain';
 import {
   calculateJobBilling,
+  evaluateMonthlyJobLimit,
   formatINR,
   formatJobCode,
   validateUploadMetadata,
@@ -14,16 +19,20 @@ import { TiltCard } from './TiltCard';
 interface CreateJobViewProps {
   shop: ShopProfile;
   currentJobCount: number;
+  monthlyJobCount: number;
   nextJobCode: string;
   onSubmitJob: (input: CreateJobInput) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onOpenProModal: () => void;
   onCancel: () => void;
 }
 
 export const CreateJobView: React.FC<CreateJobViewProps> = ({
   shop,
   currentJobCount,
+  monthlyJobCount,
   nextJobCode,
   onSubmitJob,
+  onOpenProModal,
   onCancel,
 }) => {
   const defaultDelivery = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -51,7 +60,8 @@ export const CreateJobView: React.FC<CreateJobViewProps> = ({
     null,
   );
 
-  const limitReached = shop.plan === 'free' && currentJobCount >= FREE_PLAN_JOB_LIMIT;
+  const planUsage = evaluateMonthlyJobLimit(shop.plan, monthlyJobCount, FREE_PLAN_JOB_LIMIT);
+  const limitReached = planUsage.limitReached;
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setUploadError(null);
@@ -137,10 +147,16 @@ export const CreateJobView: React.FC<CreateJobViewProps> = ({
       {limitReached && (
         <div
           role="alert"
-          className="rounded-2xl border border-amber-400/40 bg-amber-950/35 p-4 text-sm text-amber-100"
+          className="rounded-2xl border border-amber-400/40 bg-amber-950/35 p-4 text-sm text-amber-100 flex flex-wrap items-center justify-between gap-3"
         >
-          Free plan limit ({FREE_PLAN_JOB_LIMIT} jobs) poori ho gayi hai. Settings me jaakar Pro
-          plan (₹299/month) dekhein ya purane job cards delete karein.
+          <span>{FREE_LIMIT_REACHED_MESSAGE}</span>
+          <button
+            type="button"
+            onClick={onOpenProModal}
+            className="min-h-[40px] rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-4 text-xs sm:text-sm font-semibold text-white whitespace-nowrap cursor-pointer"
+          >
+            Pro lo
+          </button>
         </div>
       )}
 

@@ -13,10 +13,16 @@ import {
   Wrench,
 } from 'lucide-react';
 import type { AppRoute, ItemCategory } from '../types/domain';
-import { ITEM_CATEGORIES } from '../types/domain';
+import {
+  FREE_PLAN_JOB_LIMIT,
+  ITEM_CATEGORIES,
+  PRO_FIRST_MONTH_PRICE_INR,
+  PRO_PLAN_PRICE_INR,
+} from '../types/domain';
 import { joinWaitlist } from '../lib/repository';
 import { TiltCard } from './TiltCard';
 import { PWAInstallButton } from './PWAControls';
+import { ProPricingModal } from './ProPricingModal';
 
 const HERO_MOTOR_IMG = '/src/assets/images/hero_electric_motor_1797757616926.jpg';
 const MACRO_MOTOR_IMG = '/src/assets/images/feature_workshop_motor_1797757617133.jpg';
@@ -37,8 +43,8 @@ const FAQ_ITEMS = [
     a: 'Haan. Har shop ka data alag protected session me rehta hai. Tracking page pe Job ID aur matching 10-digit phone dono verify hote hain, aur DPDP Act 2023 ke mutabik customer data delete karne ka button shop owner ke paas hai.',
   },
   {
-    q: 'Free plan me kya milega aur Pro Rs 299/month kab lagta hai?',
-    a: 'Free plan me 30 job cards, WhatsApp status updates, printable bill, khata ledger, aur public tracking sab milta hai. Jab aap 30 se zyada active job cards manage karna chahte ho, tab Pro (Rs 299/month) upgrade kar sakte ho.',
+    q: 'Free plan me kya milega aur Pro Rs 99/month kab lagta hai?',
+    a: 'Free plan Rs 0 me har month 50 job cards, WhatsApp status updates, printable bill, khata ledger, aur public tracking sab milta hai. Unlimited jobs ke liye Pro plan Rs 99/month hai — first-time offer me pehle month sirf Rs 49, phir Rs 99/month.',
   },
   {
     q: 'Kya customer ko WhatsApp update automatic bhej sakte hain?',
@@ -57,6 +63,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ isAuthenticated, onNav
   const [waitlistCategory, setWaitlistCategory] = useState<ItemCategory>('Motor');
   const [waitlistMsg, setWaitlistMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [submittingWaitlist, setSubmittingWaitlist] = useState(false);
+  const [showProModal, setShowProModal] = useState(false);
 
   const handleHeroMove = (e: React.MouseEvent<HTMLElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -213,15 +220,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({ isAuthenticated, onNav
             <div className="lg:col-span-6 lg:justify-self-end grid grid-cols-3 gap-6 sm:gap-10 border-t lg:border-t-0 border-white/10 pt-5 lg:pt-0">
               <div>
                 <div className="font-mono text-2xl sm:text-3xl font-semibold text-white tabular-nums">
-                  30
+                  {FREE_PLAN_JOB_LIMIT}
                 </div>
                 <div className="text-xs sm:text-sm text-[#9b9ba8] mt-1">Free Jobs / Month</div>
               </div>
               <div>
                 <div className="font-mono text-2xl sm:text-3xl font-semibold text-white tabular-nums">
-                  ₹299
+                  ₹{PRO_PLAN_PRICE_INR}
                 </div>
-                <div className="text-xs sm:text-sm text-[#9b9ba8] mt-1">Pro Unlimited</div>
+                <div className="text-xs sm:text-sm text-[#9b9ba8] mt-1">
+                  Pro · ₹{PRO_FIRST_MONTH_PRICE_INR} 1st mo
+                </div>
               </div>
               <div>
                 <div className="font-mono text-2xl sm:text-3xl font-semibold text-white tabular-nums">
@@ -381,7 +390,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ isAuthenticated, onNav
           </div>
         </section>
 
-        {/* === 4. PRICING (FREE vs PRO ₹299/month) === */}
+        {/* === 4. PRICING (FREE vs PRO ₹49 1st mo, then ₹99/month) === */}
         <section id="pricing" className="mx-auto max-w-7xl px-5 sm:px-8 py-16 sm:py-24 border-t border-white/[0.06]">
           <div className="max-w-xl mb-12">
             <p className="text-xs sm:text-sm font-medium text-violet-300 mb-3">Seedha Pricing</p>
@@ -399,12 +408,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({ isAuthenticated, onNav
                   <span className="text-sm text-[#9b9ba8]">/ month</span>
                 </div>
                 <p className="mt-3 text-sm text-[#a1a1b0]">
-                  30 job cards tak bilkul free. Kisi card ki zaroorat nahi.
+                  Har month {FREE_PLAN_JOB_LIMIT} jobs tak bilkul free. Kisi card ki zaroorat nahi.
                 </p>
 
                 <ul className="mt-7 space-y-3 text-sm text-[#d4d4dc]">
                   {[
-                    '30 job cards free (JOB-1001 se start)',
+                    `Up to ${FREE_PLAN_JOB_LIMIT} jobs per month (JOB-1001 se start)`,
                     'WhatsApp status update & payment reminder',
                     'Printable Bill PDF & Auto balance calculation',
                     'Customer public tracking (ID + Phone verified)',
@@ -432,18 +441,32 @@ export const LandingPage: React.FC<LandingPageProps> = ({ isAuthenticated, onNav
               className="p-8 flex flex-col justify-between border-violet-500/40 bg-gradient-to-br from-violet-950/35 via-[#0b0b12] to-blue-950/25"
             >
               <div>
-                <p className="text-sm font-medium text-violet-300">Busy workshops ke liye</p>
-                <div className="mt-3 flex items-baseline gap-2">
-                  <span className="font-display text-5xl font-extrabold text-white tabular-nums">₹299</span>
-                  <span className="text-sm text-[#9b9ba8]">/ month</span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-medium text-violet-300">Busy workshops ke liye</p>
+                  <span className="font-mono text-xs font-semibold text-emerald-300">
+                    50% OFF first month
+                  </span>
                 </div>
-                <p className="mt-3 text-sm text-[#c8c8d4]">
+                <div className="mt-3 flex flex-wrap items-baseline gap-2.5">
+                  <span className="font-display text-5xl font-extrabold text-white tabular-nums">
+                    ₹{PRO_FIRST_MONTH_PRICE_INR}
+                  </span>
+                  <span className="text-sm font-medium text-violet-200">first month</span>
+                  <span className="font-mono text-base text-[#8f8fa0] line-through tabular-nums">
+                    ₹{PRO_PLAN_PRICE_INR}
+                  </span>
+                </div>
+                <p className="mt-2 text-sm text-[#e4e4ee]">
+                  First-time Pro offer: <strong className="text-white">Rs {PRO_FIRST_MONTH_PRICE_INR} first month</strong>, then{' '}
+                  <strong className="text-white">Rs {PRO_PLAN_PRICE_INR}/month</strong>.
+                </p>
+                <p className="mt-2 text-sm text-[#c8c8d4]">
                   Unlimited jobs, multi-device Supabase cloud sync, aur verified payment billing.
                 </p>
 
                 <ul className="mt-7 space-y-3 text-sm text-[#e4e4ee]">
                   {[
-                    'Unlimited job cards & full historical khata',
+                    'Unlimited job cards every month & full khata',
                     'Supabase Postgres cloud sync + private photo storage',
                     'Razorpay / Dodo verified webhook subscription',
                     'Multi-device access (Owner mobile + Counter PC)',
@@ -459,10 +482,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({ isAuthenticated, onNav
 
               <button
                 type="button"
-                onClick={() => onNavigate(isAuthenticated ? '/dashboard/settings' : '/signup')}
+                onClick={() => setShowProModal(true)}
                 className="mt-8 w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 text-sm font-semibold text-white transition cursor-pointer"
               >
-                Pro Plan Ke Baare Me Dekho
+                Pro lo
               </button>
             </TiltCard>
           </div>
@@ -683,6 +706,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({ isAuthenticated, onNav
           </div>
         </div>
       </footer>
+
+      {showProModal && <ProPricingModal onClose={() => setShowProModal(false)} />}
     </div>
   );
 };
