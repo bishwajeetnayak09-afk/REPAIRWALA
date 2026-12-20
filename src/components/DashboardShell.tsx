@@ -510,18 +510,27 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                 </div>
                 <div className="flex flex-wrap items-center gap-2.5">
                   {planUsage.isPro ? (
-                    <div className="inline-flex items-center justify-center min-h-[46px] rounded-full border border-emerald-500/40 bg-emerald-950/35 px-5 text-xs sm:text-sm font-semibold text-emerald-200 whitespace-nowrap">
-                      {planUsage.expiryLabel
-                        ? `Pro active till ${planUsage.expiryLabel}`
-                        : 'Pro active'}
-                    </div>
+                    <>
+                      <div className="inline-flex items-center justify-center min-h-[42px] sm:min-h-[46px] rounded-full border border-emerald-500/40 bg-emerald-950/35 px-4 sm:px-5 text-xs sm:text-sm font-semibold text-emerald-200 whitespace-nowrap">
+                        {planUsage.expiryLabel
+                          ? `Pro active till ${planUsage.expiryLabel}`
+                          : 'Pro active'}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowProModal(true)}
+                        className="inline-flex items-center justify-center min-h-[38px] sm:min-h-[42px] rounded-full border border-violet-400/45 bg-violet-600/20 hover:bg-violet-600/35 px-3.5 sm:px-4 text-xs font-semibold text-violet-100 transition cursor-pointer whitespace-nowrap"
+                      >
+                        Renew Pro ₹99
+                      </button>
+                    </>
                   ) : (
                     <button
                       type="button"
                       onClick={() => setShowProModal(true)}
                       className="inline-flex items-center justify-center min-h-[46px] rounded-full border border-violet-400/40 bg-violet-600/15 hover:bg-violet-600/30 px-5 text-sm font-semibold text-violet-100 transition cursor-pointer whitespace-nowrap"
                     >
-                      Pro lo
+                      {planUsage.isExpiredPro ? 'Renew Pro ₹99' : 'Pro lo'}
                     </button>
                   )}
                   <button

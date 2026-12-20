@@ -241,6 +241,8 @@ test('monthly job counter and free/pro plan limit evaluator work per calendar mo
   assert.equal(isProPlanActive('free', futureExpiry, ref.getTime()), false);
   assert.equal(isProPlanExpired('pro', pastExpiry, ref.getTime()), true);
   assert.equal(isProPlanExpired('pro', null, ref.getTime()), true);
+  assert.equal(isProPlanExpired('free', pastExpiry, ref.getTime()), true);
+  assert.equal(isProPlanExpired('free', null, ref.getTime()), false);
 
   const proUnlimited = evaluateMonthlyJobLimit('pro', 120, 50, futureExpiry, ref.getTime());
   assert.equal(proUnlimited.isPro, true);

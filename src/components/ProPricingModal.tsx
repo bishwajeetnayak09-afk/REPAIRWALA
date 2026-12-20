@@ -28,11 +28,11 @@ interface ProPricingModalProps {
   onClose: () => void;
 }
 
-function phaseButtonLabel(phase: PaymentPhase): string {
+function phaseButtonLabel(phase: PaymentPhase, isRenewal: boolean): string {
   if (phase === 'creating_order') return 'Order ban raha hai...';
   if (phase === 'loading_checkout') return 'Checkout khul raha hai...';
   if (phase === 'verifying') return 'Payment verify ho raha hai...';
-  return 'Upgrade to Pro';
+  return isRenewal ? 'Renew Pro ₹99' : 'Upgrade to Pro';
 }
 
 export const ProPricingModal: React.FC<ProPricingModalProps> = ({
@@ -50,8 +50,10 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
   const inFlightRef = useRef(false);
 
   const busy = phase !== 'idle';
-  const proActive = isProPlanActive(shop?.plan, shop?.planExpiresAt) || verifiedSuccess;
+  const dbProActive = isProPlanActive(shop?.plan, shop?.planExpiresAt);
+  const proActive = dbProActive || verifiedSuccess;
   const proExpired = !verifiedSuccess && isProPlanExpired(shop?.plan, shop?.planExpiresAt);
+  const isRenewal = proActive || proExpired;
   const activeExpiryText = formatPlanExpiryDate(successExpiry ?? shop?.planExpiresAt);
 
   useEffect(() => {
@@ -89,6 +91,8 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
         prefillName: shop.ownerName,
         prefillEmail: shop.email,
         prefillPhone: shop.phone,
+        isActivePro: dbProActive,
+        isRenewal,
       });
 
       if (result.ok) {
@@ -96,8 +100,9 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
         const freshPlan = await refetchShopPlanStatus(shop.id);
         if (freshPlan && onPlanSynced) {
           onPlanSynced(freshPlan.plan, freshPlan.planExpiresAt);
-        } else if (onRefreshShop) {
-          // Non-blocking fallback refresh; never holds the spinner if slow
+        }
+        if (onRefreshShop) {
+          // Non-blocking full shop refresh; never stalls spinner
           void onRefreshShop();
         }
         const confirmedExpiry = freshPlan?.planExpiresAt ?? result.expiresAt ?? null;
@@ -279,31 +284,29 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
             </div>
 
             <div className="space-y-2">
-              {proActive ? (
-                <div className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-500/45 bg-emerald-950/40 px-4 text-sm font-semibold text-emerald-200">
+              {proActive && (
+                <div className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-500/45 bg-emerald-950/40 px-4 text-sm font-semibold text-emerald-200">
                   <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>
                     {activeExpiryText ? `Pro active till ${activeExpiryText}` : 'Pro active'}
                   </span>
                 </div>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={handleUpgrade}
-                    className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-4 text-sm font-semibold text-white transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-                  >
-                    {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                    <span>
-                      {shop ? phaseButtonLabel(phase) : 'Login & Upgrade to Pro'}
-                    </span>
-                  </button>
-                  <p className="text-[11px] text-center text-[#a1a1b0] leading-relaxed">
-                    One-time payment for 30 days. No auto-debit, renew manually whenever you want.
-                  </p>
-                </>
               )}
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleUpgrade}
+                className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-4 text-sm font-semibold text-white transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                <span>
+                  {shop ? phaseButtonLabel(phase, isRenewal) : 'Login & Upgrade to Pro'}
+                </span>
+              </button>
+              <p className="text-[11px] text-center text-[#a1a1b0] leading-relaxed">
+                One-time payment for 30 days. No auto-debit, renew manually whenever you want.
+              </p>
             </div>
           </div>
         </div>

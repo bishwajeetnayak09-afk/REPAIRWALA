@@ -209,28 +209,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-col items-start gap-2">
-          {planUsage.isPro ? (
-            <div className="inline-flex items-center gap-2 min-h-[44px] rounded-2xl border border-emerald-500/40 bg-emerald-950/35 px-5 text-sm font-semibold text-emerald-200">
+        <div className="flex flex-col items-start gap-2.5">
+          {planUsage.isPro && (
+            <div className="inline-flex items-center gap-2 min-h-[42px] rounded-2xl border border-emerald-500/40 bg-emerald-950/35 px-5 text-sm font-semibold text-emerald-200">
               <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
               <span>
                 {planUsage.expiryLabel ? `Pro active till ${planUsage.expiryLabel}` : 'Pro active'}
               </span>
             </div>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={onOpenProModal}
-                className="min-h-[44px] rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-6 text-sm font-semibold text-white transition cursor-pointer"
-              >
-                Pro lo
-              </button>
-              <p className="text-[11px] text-[#a1a1b0]">
-                One-time payment for 30 days. No auto-debit, renew manually whenever you want.
-              </p>
-            </>
           )}
+          <button
+            type="button"
+            onClick={onOpenProModal}
+            className="min-h-[44px] rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-6 text-sm font-semibold text-white transition cursor-pointer"
+          >
+            {planUsage.isPro || planUsage.isExpiredPro ? 'Renew Pro ₹99' : 'Pro lo'}
+          </button>
+          <p className="text-[11px] text-[#a1a1b0]">
+            One-time payment for 30 days. No auto-debit, renew manually whenever you want.
+          </p>
         </div>
       </TiltCard>
 

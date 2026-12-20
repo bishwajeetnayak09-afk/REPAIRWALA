@@ -20,7 +20,7 @@ import {
   PRO_PLAN_PRICE_INR,
 } from '../types/domain';
 import { joinWaitlist } from '../lib/repository';
-import { formatPlanExpiryDate, isProPlanActive } from '../utils/security';
+import { formatPlanExpiryDate, isProPlanActive, isProPlanExpired } from '../utils/security';
 import { TiltCard } from './TiltCard';
 import { PWAInstallButton } from './PWAControls';
 import { ProPricingModal } from './ProPricingModal';
@@ -76,6 +76,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [submittingWaitlist, setSubmittingWaitlist] = useState(false);
   const [showProModal, setShowProModal] = useState(false);
   const proActive = isProPlanActive(activeShop?.plan, activeShop?.planExpiresAt);
+  const proExpired = isProPlanExpired(activeShop?.plan, activeShop?.planExpiresAt);
   const proExpiryText = formatPlanExpiryDate(activeShop?.planExpiresAt);
 
   const handleHeroMove = (e: React.MouseEvent<HTMLElement>) => {
@@ -480,8 +481,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
 
               {proActive ? (
-                <div className="mt-8 w-full min-h-[48px] inline-flex items-center justify-center rounded-2xl border border-emerald-500/45 bg-emerald-950/35 px-4 text-sm font-semibold text-emerald-200">
-                  {proExpiryText ? `Pro active till ${proExpiryText}` : 'Pro active'}
+                <div className="mt-8 space-y-2.5">
+                  <div className="w-full min-h-[46px] inline-flex items-center justify-center rounded-2xl border border-emerald-500/45 bg-emerald-950/35 px-4 text-sm font-semibold text-emerald-200">
+                    {proExpiryText ? `Pro active till ${proExpiryText}` : 'Pro active'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowProModal(true)}
+                    className="w-full min-h-[46px] rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 text-sm font-semibold text-white transition cursor-pointer"
+                  >
+                    Renew Pro ₹99
+                  </button>
                 </div>
               ) : (
                 <button
@@ -489,7 +499,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   onClick={() => setShowProModal(true)}
                   className="mt-8 w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 text-sm font-semibold text-white transition cursor-pointer"
                 >
-                  Pro lo
+                  {proExpired ? 'Renew Pro ₹99' : 'Pro lo'}
                 </button>
               )}
             </TiltCard>

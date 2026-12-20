@@ -150,6 +150,8 @@ export async function startProUpgradeCheckout(params: {
   prefillName?: string;
   prefillEmail?: string;
   prefillPhone?: string;
+  isActivePro?: boolean;
+  isRenewal?: boolean;
 }): Promise<ProCheckoutResult> {
   const supabase = getSupabaseClient();
   if (!supabase) {
@@ -157,6 +159,10 @@ export async function startProUpgradeCheckout(params: {
   }
 
   params.onPhaseChange('creating_order');
+
+  const unchangedNote = params.isActivePro
+    ? 'Aapka current Pro plan aur expiry unchanged hai.'
+    : 'Account abhi Free plan pe hai.';
 
   let orderData: CreateOrderResponse | null = null;
   try {
@@ -171,7 +177,7 @@ export async function startProUpgradeCheckout(params: {
     if (error) {
       return {
         ok: false,
-        error: error.message || 'Payment order banne me problem aayi. Account Free plan pe hai.',
+        error: error.message || `Payment order banne me problem aayi. ${unchangedNote}`,
       };
     }
 
@@ -185,7 +191,7 @@ export async function startProUpgradeCheckout(params: {
     if (!data.order_id || !data.amount || !data.currency || !data.key_id) {
       return {
         ok: false,
-        error: 'Server response incomplete hai (order details missing). Account Free plan pe hai.',
+        error: `Server response incomplete hai (order details missing). ${unchangedNote}`,
       };
     }
 
@@ -194,7 +200,7 @@ export async function startProUpgradeCheckout(params: {
     const msg = err instanceof Error ? err.message : 'Network error';
     return {
       ok: false,
-      error: `Network error: ${msg}. Order nahi bana, account Free plan pe hai.`,
+      error: `Network error: ${msg}. Order nahi bana. ${unchangedNote}`,
     };
   }
 
@@ -204,7 +210,7 @@ export async function startProUpgradeCheckout(params: {
     await loadRazorpayCheckoutScript();
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Checkout script load fail hui.';
-    return { ok: false, error: `${msg} Account abhi Free plan pe hai.` };
+    return { ok: false, error: `${msg} ${unchangedNote}` };
   }
 
   const RazorpayCtor = window.Razorpay;
@@ -232,7 +238,10 @@ export async function startProUpgradeCheckout(params: {
         currency: orderData!.currency!,
         order_id: orderData!.order_id!,
         name: 'RepairWala',
-        description: 'Pro plan - 30 days',
+        description:
+          params.isActivePro || params.isRenewal
+            ? 'Pro plan renewal - 30 days'
+            : 'Pro plan - 30 days',
         prefill: {
           name: params.prefillName || undefined,
           email: params.prefillEmail || undefined,
@@ -246,7 +255,7 @@ export async function startProUpgradeCheckout(params: {
             settle({
               ok: false,
               cancelled: true,
-              error: 'Payment cancel ho gaya. Aapka account abhi Free plan pe hai.',
+              error: `Payment cancel ho gaya. ${unchangedNote}`,
             });
           },
         },
@@ -294,7 +303,7 @@ export async function startProUpgradeCheckout(params: {
         const desc = failRes?.error?.description || 'Payment fail ho gaya.';
         settle({
           ok: false,
-          error: `${desc} Aapka account abhi Free plan pe hai.`,
+          error: `${desc} ${unchangedNote}`,
         });
       });
 
@@ -303,7 +312,7 @@ export async function startProUpgradeCheckout(params: {
       const msg = err instanceof Error ? err.message : 'Checkout open nahi ho paya.';
       settle({
         ok: false,
-        error: `${msg} Account abhi Free plan pe hai.`,
+        error: `${msg} ${unchangedNote}`,
       });
     }
   });

@@ -454,14 +454,22 @@ export function isProPlanActive(
   return expiryMs > nowMs;
 }
 
-/** True when DB says plan is "pro" but expiry is missing or already past. */
+/** True when DB says plan is "pro" (with missing/past expiry) or "free" with a past Pro expiry timestamp. */
 export function isProPlanExpired(
   plan: PlanTier | string | null | undefined,
   planExpiresAt: string | null | undefined,
   nowMs: number = Date.now(),
 ): boolean {
-  if (typeof plan !== 'string' || plan.trim().toLowerCase() !== 'pro') return false;
-  return !isProPlanActive(plan, planExpiresAt, nowMs);
+  if (typeof plan !== 'string') return false;
+  const normalized = plan.trim().toLowerCase();
+  if (normalized === 'pro') {
+    return !isProPlanActive(plan, planExpiresAt, nowMs);
+  }
+  if (normalized === 'free' && typeof planExpiresAt === 'string' && planExpiresAt.length > 0) {
+    const expiryMs = Date.parse(planExpiresAt);
+    return !Number.isNaN(expiryMs) && expiryMs <= nowMs;
+  }
+  return false;
 }
 
 /** Formats plan expiry timestamp into a clean Indian date (e.g., 19 Jan 2027). */
