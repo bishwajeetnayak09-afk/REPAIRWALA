@@ -22,6 +22,7 @@ import {
 import { isSupabaseConfigured, SUPABASE_ENV_MISSING_MESSAGE } from './lib/supabase';
 import { LandingPage } from './components/LandingPage';
 import { AuthPage } from './components/AuthPage';
+import { ResetPasswordPage } from './components/ResetPasswordPage';
 import { ShopSetupView } from './components/ShopSetupView';
 import { TrackingPage } from './components/TrackingPage';
 import { LegalPage } from './components/LegalPages';
@@ -33,6 +34,8 @@ const VALID_ROUTES: readonly AppRoute[] = [
   '/track',
   '/login',
   '/signup',
+  '/forgot-password',
+  '/reset-password',
   '/privacy',
   '/terms',
   '/refund',
@@ -64,6 +67,7 @@ export default function App() {
   const [needsShopSetup, setNeedsShopSetup] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [loginNotice, setLoginNotice] = useState<string | null>(null);
 
   const navigate = useCallback((target: AppRoute) => {
     setRoute(target);
@@ -127,8 +131,12 @@ export default function App() {
       if (mounted) setAuthReady(true);
     })();
 
-    const unsubscribe = subscribeToAuthChanges((nextUser) => {
+    const unsubscribe = subscribeToAuthChanges((nextUser, event) => {
       if (!mounted) return;
+      if (event === 'PASSWORD_RECOVERY') {
+        navigate('/reset-password');
+        return;
+      }
       if (!nextUser) {
         setAuthUser(null);
         setShop(null);
@@ -142,7 +150,7 @@ export default function App() {
       mounted = false;
       unsubscribe();
     };
-  }, [hydrateUserShop]);
+  }, [hydrateUserShop, navigate]);
 
   // Sync browser back/forward history
   useEffect(() => {
@@ -321,9 +329,21 @@ export default function App() {
         <TrackingPage onNavigate={navigate} />
       ) : route === '/privacy' || route === '/terms' || route === '/refund' ? (
         <LegalPage page={route.slice(1) as 'privacy' | 'terms' | 'refund'} onNavigate={navigate} />
-      ) : route === '/login' || route === '/signup' ? (
+      ) : route === '/reset-password' ? (
+        <ResetPasswordPage
+          onNavigate={navigate}
+          onPasswordUpdated={(msg) => {
+            setLoginNotice(msg);
+            navigate('/login');
+          }}
+        />
+      ) : route === '/login' || route === '/signup' || route === '/forgot-password' ? (
         <AuthPage
-          mode={route === '/login' ? 'login' : 'signup'}
+          mode={
+            route === '/login' ? 'login' : route === '/forgot-password' ? 'forgot' : 'signup'
+          }
+          externalNotice={loginNotice}
+          onClearExternalNotice={() => setLoginNotice(null)}
           onNavigate={navigate}
           onAuthenticated={handleAuthenticated}
         />

@@ -255,20 +255,23 @@ export async function getAuthUser(): Promise<AuthUser | null> {
 }
 
 export function subscribeToAuthChanges(
-  onChange: (user: AuthUser | null) => void,
+  onChange: (user: AuthUser | null, event?: string) => void,
 ): () => void {
   const supabase = getSupabaseClient();
   if (!supabase) return () => {};
   const {
     data: { subscription },
-  } = supabase.auth.onAuthStateChange((_event, session) => {
+  } = supabase.auth.onAuthStateChange((event, session) => {
     if (session?.user) {
-      onChange({
-        id: session.user.id,
-        email: session.user.email ?? '',
-      });
+      onChange(
+        {
+          id: session.user.id,
+          email: session.user.email ?? '',
+        },
+        event,
+      );
     } else {
-      onChange(null);
+      onChange(null, event);
     }
   });
   return () => {

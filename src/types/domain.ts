@@ -8,6 +8,8 @@ export type AppRoute =
   | '/track'
   | '/login'
   | '/signup'
+  | '/forgot-password'
+  | '/reset-password'
   | '/privacy'
   | '/terms'
   | '/refund'

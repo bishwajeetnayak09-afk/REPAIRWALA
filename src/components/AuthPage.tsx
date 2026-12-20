@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Lock, ShieldAlert, UserPlus } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, CheckCircle2, Loader2, Lock, Mail, ShieldAlert, UserPlus } from 'lucide-react';
 import type { AppRoute, AuthUser } from '../types/domain';
 import {
   getRateLimitStatus,
@@ -7,16 +7,25 @@ import {
   loginWithEmail,
   signupWithEmail,
 } from '../lib/repository';
-import { isSupabaseConfigured, SUPABASE_ENV_MISSING_MESSAGE } from '../lib/supabase';
+import { getSupabaseClient, isSupabaseConfigured, SUPABASE_ENV_MISSING_MESSAGE } from '../lib/supabase';
+import { GENERIC_RESET_SENT_MESSAGE, validateResetEmail } from '../utils/passwordReset';
 import { TiltCard } from './TiltCard';
 
 interface AuthPageProps {
-  mode: 'login' | 'signup';
+  mode: 'login' | 'signup' | 'forgot';
+  externalNotice?: string | null;
+  onClearExternalNotice?: () => void;
   onNavigate: (route: AppRoute) => void;
   onAuthenticated: (user: AuthUser) => void;
 }
 
-export const AuthPage: React.FC<AuthPageProps> = ({ mode, onNavigate, onAuthenticated }) => {
+export const AuthPage: React.FC<AuthPageProps> = ({
+  mode,
+  externalNotice,
+  onClearExternalNotice,
+  onNavigate,
+  onAuthenticated,
+}) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [dpdpConsent, setDpdpConsent] = useState(false);
@@ -24,11 +33,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, onNavigate, onAuthenti
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [lockSeconds, setLockSeconds] = useState(0);
+  const resetInFlightRef = useRef(false);
 
   useEffect(() => {
     setError(null);
-    setNotice(null);
-  }, [mode]);
+    setNotice(mode === 'login' ? externalNotice ?? null : null);
+  }, [mode, externalNotice]);
 
   useEffect(() => {
     const syncLock = () => {
@@ -42,8 +52,41 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, onNavigate, onAuthenti
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading || resetInFlightRef.current) return;
+
     setError(null);
     setNotice(null);
+    onClearExternalNotice?.();
+
+    if (mode === 'forgot') {
+      const emailCheck = validateResetEmail(email);
+      if (!emailCheck.ok) {
+        setError(emailCheck.error);
+        return;
+      }
+
+      const supabase = getSupabaseClient();
+      if (!supabase) {
+        setError(SUPABASE_ENV_MISSING_MESSAGE);
+        return;
+      }
+
+      resetInFlightRef.current = true;
+      setLoading(true);
+      try {
+        await supabase.auth.resetPasswordForEmail(emailCheck.email, {
+          redirectTo: window.location.origin + '/reset-password',
+        });
+        setNotice(GENERIC_RESET_SENT_MESSAGE);
+      } catch {
+        setNotice(GENERIC_RESET_SENT_MESSAGE);
+      } finally {
+        resetInFlightRef.current = false;
+        setLoading(false);
+      }
+      return;
+    }
+
     setLoading(true);
 
     if (mode === 'login') {
@@ -98,11 +141,17 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, onNavigate, onAuthenti
           <div className="mb-7">
             <span className="font-display text-lg font-extrabold text-white">RepairWala</span>
             <h1 className="font-display text-2xl sm:text-3xl font-bold text-white mt-3">
-              {mode === 'login' ? 'Shop Owner Login' : 'Naya Shop Account Banao'}
+              {mode === 'login'
+                ? 'Shop Owner Login'
+                : mode === 'forgot'
+                ? 'Forgot password'
+                : 'Naya Shop Account Banao'}
             </h1>
             <p className="text-sm text-[#9b9ba8] mt-1.5">
               {mode === 'login'
                 ? 'Protected dashboard kholne ke liye sign in karein.'
+                : mode === 'forgot'
+                ? 'Apna registered email daalein, hum password reset link bhej denge.'
                 : 'Email aur password se signup karein. Pehle login ke baad shop details set hongi.'}
             </p>
           </div>
@@ -121,7 +170,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, onNavigate, onAuthenti
               </p>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} noValidate={mode === 'forgot'} className="space-y-4">
               <div>
                 <label htmlFor="auth-email" className="block text-xs font-medium text-[#b4b4c0] mb-1.5">
                   Email Address *
@@ -129,30 +178,47 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, onNavigate, onAuthenti
                 <input
                   id="auth-email"
                   type="email"
-                  required
+                  required={mode !== 'forgot'}
+                  disabled={loading}
                   autoComplete="email"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (mode === 'forgot' && error) setError(null);
+                  }}
                   placeholder="owner@myshop.in"
-                  className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 text-sm text-white placeholder:text-[#6e6e7d] focus:border-violet-400 focus:outline-none"
+                  className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 text-sm text-white placeholder:text-[#6e6e7d] focus:border-violet-400 focus:outline-none disabled:opacity-60"
                 />
               </div>
 
-              <div>
-                <label htmlFor="auth-password" className="block text-xs font-medium text-[#b4b4c0] mb-1.5">
-                  Password * {mode === 'signup' && <span className="text-[#7e7e8f]">(min 8 chars)</span>}
-                </label>
-                <input
-                  id="auth-password"
-                  type="password"
-                  required
-                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 text-sm text-white placeholder:text-[#6e6e7d] focus:border-violet-400 focus:outline-none"
-                />
-              </div>
+              {mode !== 'forgot' && (
+                <div>
+                  <label htmlFor="auth-password" className="block text-xs font-medium text-[#b4b4c0] mb-1.5">
+                    Password * {mode === 'signup' && <span className="text-[#7e7e8f]">(min 8 chars)</span>}
+                  </label>
+                  <input
+                    id="auth-password"
+                    type="password"
+                    required
+                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 text-sm text-white placeholder:text-[#6e6e7d] focus:border-violet-400 focus:outline-none"
+                  />
+                  {mode === 'login' && (
+                    <div className="mt-2 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('/forgot-password')}
+                        className="text-xs font-medium text-violet-300 hover:text-violet-200 underline underline-offset-4 cursor-pointer"
+                      >
+                        Forgot password?
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {mode === 'signup' && (
                 <label className="flex items-start gap-3 rounded-2xl border border-white/10 bg-white/[0.025] p-3.5 text-xs text-[#c8c8d4] leading-relaxed cursor-pointer">
@@ -198,21 +264,29 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, onNavigate, onAuthenti
 
               <button
                 type="submit"
-                disabled={loading || lockSeconds > 0}
-                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 text-sm font-semibold text-white transition cursor-pointer disabled:opacity-50"
+                disabled={loading || (mode !== 'forgot' && lockSeconds > 0)}
+                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 text-sm font-semibold text-white transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {mode === 'login' ? (
+                {loading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : mode === 'login' ? (
                   <Lock className="h-4 w-4" aria-hidden="true" />
+                ) : mode === 'forgot' ? (
+                  <Mail className="h-4 w-4" aria-hidden="true" />
                 ) : (
                   <UserPlus className="h-4 w-4" aria-hidden="true" />
                 )}
                 <span>
-                  {lockSeconds > 0
+                  {mode !== 'forgot' && lockSeconds > 0
                     ? `Locked (${Math.floor(lockSeconds / 60)}:${String(lockSeconds % 60).padStart(2, '0')})`
                     : loading
-                    ? 'Please wait...'
+                    ? mode === 'forgot'
+                      ? 'Sending...'
+                      : 'Please wait...'
                     : mode === 'login'
                     ? 'Dashboard Me Login Karein'
+                    : mode === 'forgot'
+                    ? 'Send reset link'
                     : 'Free Shop Account Banao'}
                 </span>
               </button>
@@ -231,6 +305,15 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, onNavigate, onAuthenti
                   Account Banao
                 </button>
               </>
+            ) : mode === 'forgot' ? (
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => onNavigate('/login')}
+                className="text-violet-300 font-medium hover:text-violet-200 underline underline-offset-4 cursor-pointer disabled:opacity-50"
+              >
+                Back to login
+              </button>
             ) : (
               <>
                 Pehle se account hai?{' '}
