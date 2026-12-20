@@ -134,9 +134,11 @@ export const PrintableBillModal: React.FC<PrintableBillModalProps> = ({
               <p className="font-mono text-sm text-neutral-800 mt-0.5">
                 +91 {job.customerPhone}
               </p>
-              <p className="text-xs text-neutral-600 mt-1.5">
-                Delivery Date: <span className="font-mono">{job.deliveryDate}</span>
-              </p>
+              {job.deliveryDate && (
+                <p className="text-xs text-neutral-600 mt-1.5">
+                  Delivery Date: <span className="font-mono">{job.deliveryDate}</span>
+                </p>
+              )}
             </div>
 
             <div>

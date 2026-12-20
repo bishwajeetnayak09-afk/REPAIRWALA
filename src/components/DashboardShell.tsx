@@ -25,6 +25,7 @@ import {
   computeDashboardStats,
   formatINR,
 } from '../utils/security';
+import { computeNextJobNo } from '../lib/repository';
 import { TiltCard } from './TiltCard';
 import { CreateJobView } from './CreateJobView';
 import { JobDetailView } from './JobDetailView';
@@ -224,6 +225,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
             <CreateJobView
               shop={shop}
               currentJobCount={jobs.length}
+              nextJobCode={computeNextJobNo(jobs)}
               onSubmitJob={async (input) => {
                 const res = await onCreateJob(input);
                 if (res.ok) {

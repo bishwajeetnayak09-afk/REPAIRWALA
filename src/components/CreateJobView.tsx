@@ -14,6 +14,7 @@ import { TiltCard } from './TiltCard';
 interface CreateJobViewProps {
   shop: ShopProfile;
   currentJobCount: number;
+  nextJobCode: string;
   onSubmitJob: (input: CreateJobInput) => Promise<{ ok: true } | { ok: false; error: string }>;
   onCancel: () => void;
 }
@@ -21,6 +22,7 @@ interface CreateJobViewProps {
 export const CreateJobView: React.FC<CreateJobViewProps> = ({
   shop,
   currentJobCount,
+  nextJobCode,
   onSubmitJob,
   onCancel,
 }) => {
@@ -117,7 +119,7 @@ export const CreateJobView: React.FC<CreateJobViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="font-mono text-xs text-violet-300">
-            Next Job ID: {formatJobCode(Math.max(1001, shop.nextJobNumber))}
+            Next Job ID: {nextJobCode || formatJobCode(1001 + currentJobCount)}
           </p>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-white mt-1">
             Naya Kaam Add Karo

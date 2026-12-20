@@ -39,7 +39,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setProfileMsg(null);
-    const res = await updateShopProfile(shop.id, { shopName, ownerName, phone, address });
+    const res = await updateShopProfile(shop.id, shop.ownerId, shop.email, {
+      shopName,
+      ownerName,
+      phone,
+      address,
+    });
     if (res.ok) {
       onShopUpdated(res.shop);
       setProfileMsg({ type: 'ok', text: 'Shop profile save ho gaya.' });
@@ -73,9 +78,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleWipeAll = async () => {
-    await wipeAllShopJobs(shop.id);
+    const res = await wipeAllShopJobs(shop.id);
     setConfirmWipe(false);
-    onJobsCleared();
+    if (res.ok) {
+      onJobsCleared();
+    } else {
+      setProfileMsg({ type: 'err', text: res.error });
+    }
   };
 
   return (
@@ -196,8 +205,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           >
             <p className="font-semibold text-white">Payment jald aa raha hai</p>
             <p className="text-xs text-[#a9a9b8] mt-1">
-              Abhi aap RepairWala ke saare features bina payment ya API keys ke local mode me
-              test kar sakte ho.
+              Abhi payment gateway disabled hai. Backend: {getStorageModeLabel()}.
             </p>
           </div>
         ) : (

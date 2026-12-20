@@ -3,6 +3,7 @@ import { ArrowLeft, CheckCircle2, Lock, Search, ShieldAlert, Wrench } from 'luci
 import type { AppRoute, PublicTrackingResult } from '../types/domain';
 import { JOB_STATUS_ORDER } from '../types/domain';
 import { getRateLimitStatus, trackJobPublic } from '../lib/repository';
+import { isSupabaseConfigured, SUPABASE_ENV_MISSING_MESSAGE } from '../lib/supabase';
 import { formatINR, getStatusProgressIndex } from '../utils/security';
 import { TiltCard } from './TiltCard';
 
@@ -79,7 +80,21 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({ onNavigate }) => {
         </div>
 
         <TiltCard maxTilt={2.5} className="p-6 sm:p-8">
-          <form onSubmit={handleSubmit} className="space-y-4">
+          {!isSupabaseConfigured ? (
+            <div
+              role="alert"
+              className="rounded-2xl border border-amber-400/40 bg-amber-950/35 p-4 text-sm text-amber-100 space-y-2"
+            >
+              <div className="flex items-center gap-2 font-semibold">
+                <ShieldAlert className="h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
+                <span>Supabase Setup Required</span>
+              </div>
+              <p className="text-xs leading-relaxed text-amber-100/90">
+                {SUPABASE_ENV_MISSING_MESSAGE}
+              </p>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label htmlFor="track-job-id" className="block text-xs font-medium text-[#b4b4c0] mb-1.5">
@@ -129,6 +144,7 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({ onNavigate }) => {
               </span>
             </button>
           </form>
+          )}
 
           <p className="mt-4 flex items-center gap-2 text-xs text-[#8f8fa0]">
             <Lock className="h-3.5 w-3.5 shrink-0 text-violet-300" aria-hidden="true" />
@@ -197,7 +213,7 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({ onNavigate }) => {
               <div>
                 <p className="text-xs text-[#9b9ba8]">Delivery Date</p>
                 <p className="font-mono text-sm font-medium text-white mt-1 tabular-nums">
-                  {result.deliveryDate}
+                  {result.deliveryDate || '—'}
                 </p>
               </div>
               <div>

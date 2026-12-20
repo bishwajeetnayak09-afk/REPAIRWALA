@@ -17,6 +17,9 @@ export const isSupabaseConfigured = Boolean(
     /^https:\/\//i.test(supabaseUrl),
 );
 
+export const SUPABASE_ENV_MISSING_MESSAGE =
+  'Supabase connect nahi hai. Please VITE_SUPABASE_URL aur VITE_SUPABASE_ANON_KEY environment variables set karein (local .env ya Cloudflare Pages settings me), phir app reload karein.';
+
 let clientInstance: SupabaseClient | null = null;
 
 export function getSupabaseClient(): SupabaseClient | null {

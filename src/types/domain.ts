@@ -17,8 +17,14 @@ export type AppRoute =
   | '/dashboard/khata'
   | '/dashboard/settings';
 
+export interface AuthUser {
+  id: string;
+  email: string;
+}
+
 export interface ShopProfile {
   id: string;
+  ownerId: string;
   shopName: string;
   ownerName: string;
   email: string;

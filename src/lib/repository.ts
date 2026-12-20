@@ -1,23 +1,32 @@
 import type {
+  AuthUser,
   CreateJobInput,
   ItemCategory,
   JobCard,
   JobStatus,
   PaymentIntentRecord,
+  PlanTier,
   PublicTrackingResult,
   RateLimitState,
   ShopProfile,
-  WaitlistEntry,
+  UserRole,
 } from '../types/domain';
 import {
   FREE_PLAN_JOB_LIMIT,
+  ITEM_CATEGORIES,
+  JOB_STATUS_ORDER,
   PRO_PLAN_PRICE_PAISE,
 } from '../types/domain';
-import { getSupabaseClient, isSupabaseConfigured } from './supabase';
+import {
+  getSupabaseClient,
+  isSupabaseConfigured,
+  SUPABASE_ENV_MISSING_MESSAGE,
+} from './supabase';
 import {
   calculateJobBilling,
   evaluateRateLimit,
   formatJobCode,
+  isValidCategory,
   isValidEmail,
   isValidIndianPhone,
   isValidJobCode,
@@ -29,17 +38,10 @@ import {
   validateMoneyAmount,
 } from '../utils/security';
 
-const STORAGE_KEYS = {
-  users: 'rw_v2_accounts',
-  session: 'rw_v2_session',
-  jobs: 'rw_v2_jobs',
-  waitlist: 'rw_v2_waitlist',
-  payments: 'rw_v2_payment_intents',
-  rateLimitPrefix: 'rw_v2_rl_',
-} as const;
+const RATE_LIMIT_PREFIX = 'rw_rl_';
 
-// Known legacy/dummy storage keys cleared automatically on app startup
-const LEGACY_DUMMY_KEYS = [
+// Clear any legacy dummy or old local-fallback keys from browser storage on startup
+const LEGACY_KEYS_TO_CLEAR = [
   'repairwala_jobs',
   'repairwala_demo',
   'repairwala_seed',
@@ -47,235 +49,353 @@ const LEGACY_DUMMY_KEYS = [
   'sample_jobs',
   'jobs_dummy',
   'mock_jobs',
+  'rw_v2_accounts',
+  'rw_v2_session',
+  'rw_v2_jobs',
+  'rw_v2_waitlist',
+  'rw_v2_payment_intents',
 ];
-
-interface LocalAccountRecord {
-  shop: ShopProfile;
-  passwordSalt: string;
-  passwordHash: string;
-}
 
 export function clearLegacyDummyStorage(): void {
   if (typeof window === 'undefined') return;
   try {
-    for (const key of LEGACY_DUMMY_KEYS) {
+    for (const key of LEGACY_KEYS_TO_CLEAR) {
       window.localStorage.removeItem(key);
     }
   } catch {
-    // Ignore storage quota/access errors
+    // Ignore storage access errors
   }
 }
 
-function readJson<T>(key: string, fallback: T): T {
+function readRateLimit(bucket: 'auth' | 'track'): RateLimitState {
+  if (typeof window === 'undefined') return { attempts: 0, lockedUntil: null };
   try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
+    const raw = window.sessionStorage.getItem(`${RATE_LIMIT_PREFIX}${bucket}`);
+    if (!raw) return { attempts: 0, lockedUntil: null };
+    return JSON.parse(raw) as RateLimitState;
   } catch {
-    return fallback;
+    return { attempts: 0, lockedUntil: null };
   }
 }
 
-function writeJson<T>(key: string, value: T): void {
-  window.localStorage.setItem(key, JSON.stringify(value));
-}
-
-function getRateLimitKey(bucket: 'auth' | 'track'): string {
-  return `${STORAGE_KEYS.rateLimitPrefix}${bucket}`;
+function writeRateLimit(bucket: 'auth' | 'track', state: RateLimitState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(`${RATE_LIMIT_PREFIX}${bucket}`, JSON.stringify(state));
+  } catch {
+    // Ignore storage access errors
+  }
 }
 
 export function getRateLimitStatus(bucket: 'auth' | 'track') {
-  const state = readJson<RateLimitState>(getRateLimitKey(bucket), {
-    attempts: 0,
-    lockedUntil: null,
-  });
-  return evaluateRateLimit(state, Date.now());
+  return evaluateRateLimit(readRateLimit(bucket), Date.now());
 }
 
 function bumpRateLimit(bucket: 'auth' | 'track'): RateLimitState {
-  const current = readJson<RateLimitState>(getRateLimitKey(bucket), {
-    attempts: 0,
-    lockedUntil: null,
-  });
-  const next = recordFailedAttempt(current, Date.now());
-  writeJson(getRateLimitKey(bucket), next);
+  const next = recordFailedAttempt(readRateLimit(bucket), Date.now());
+  writeRateLimit(bucket, next);
   return next;
 }
 
 function resetRateLimit(bucket: 'auth' | 'track'): void {
+  if (typeof window === 'undefined') return;
   try {
-    window.localStorage.removeItem(getRateLimitKey(bucket));
+    window.sessionStorage.removeItem(`${RATE_LIMIT_PREFIX}${bucket}`);
   } catch {
     // Ignore
   }
 }
 
-async function hashPassword(password: string, saltHex: string): Promise<string> {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(`${saltHex}:${password}`);
-  const digest = await crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
+export function getStorageModeLabel(): string {
+  return isSupabaseConfigured ? 'Supabase Cloud (PostgreSQL + RLS)' : 'Supabase Not Configured';
 }
 
-function randomHex(byteLen = 16): string {
-  const arr = new Uint8Array(byteLen);
-  crypto.getRandomValues(arr);
-  return Array.from(arr)
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
+function normalizeStatus(raw: unknown): JobStatus {
+  if (typeof raw !== 'string') return 'Pending';
+  const match = JOB_STATUS_ORDER.find((s) => s.toLowerCase() === raw.trim().toLowerCase());
+  return match ?? 'Pending';
 }
 
-/** Ensures every loaded job always has recalculated balanceAmount (defends against localStorage tampering) */
-function hydrateJob(job: JobCard): JobCard {
-  const billing = calculateJobBilling(job.estimatedCost, job.advancePaid, job.finalCost);
+function normalizeRole(raw: unknown): UserRole {
+  return raw === 'staff' ? 'staff' : 'owner';
+}
+
+function normalizePlan(raw: unknown): PlanTier {
+  return raw === 'pro' ? 'pro' : 'free';
+}
+
+function serializeItem(itemType: ItemCategory, itemModel?: string): string {
+  const cleanModel = sanitizeText(itemModel ?? '', 80);
+  return cleanModel ? `${itemType} · ${cleanModel}` : itemType;
+}
+
+function parseItem(rawItem: unknown): { itemType: ItemCategory; itemModel: string } {
+  const str = typeof rawItem === 'string' ? rawItem.trim() : '';
+  if (!str) return { itemType: 'Other', itemModel: '' };
+
+  if (str.includes('·')) {
+    const [head, ...rest] = str.split('·');
+    const maybeCat = head.trim();
+    const model = rest.join('·').trim();
+    if (isValidCategory(maybeCat)) {
+      return { itemType: maybeCat, itemModel: model };
+    }
+    return { itemType: 'Other', itemModel: str };
+  }
+
+  const exactMatch = ITEM_CATEGORIES.find((c) => c.toLowerCase() === str.toLowerCase());
+  if (exactMatch) return { itemType: exactMatch, itemModel: '' };
+
+  return { itemType: 'Other', itemModel: str };
+}
+
+function mapShopRow(row: Record<string, unknown>, email: string): ShopProfile {
+  const id = String(row.id ?? '');
+  const ownerId = String(row.owner_id ?? id);
   return {
-    ...job,
-    estimatedCost: billing.totalCost && job.finalCost === null ? billing.totalCost : Math.max(0, roundMoney(job.estimatedCost)),
-    advancePaid: billing.advancePaid,
-    balanceAmount: billing.balanceAmount,
+    id,
+    ownerId,
+    shopName: String(row.shop_name ?? '').trim(),
+    ownerName: String(row.owner_name ?? '').trim(),
+    email,
+    phone: normalizePhone(String(row.phone ?? '')),
+    address: String(row.address ?? '').trim(),
+    role: normalizeRole(row.role),
+    plan: normalizePlan(row.plan),
+    planValidUntil: typeof row.plan_valid_until === 'string' ? row.plan_valid_until : null,
+    dpdpConsentAt:
+      typeof row.dpdp_consent_at === 'string'
+        ? row.dpdp_consent_at
+        : typeof row.created_at === 'string'
+        ? row.created_at
+        : new Date().toISOString(),
+    nextJobNumber: 1001,
+    createdAt:
+      typeof row.created_at === 'string' ? row.created_at : new Date().toISOString(),
   };
 }
 
-export function getStorageModeLabel(): string {
-  return isSupabaseConfigured ? 'Supabase Cloud (Postgres + RLS)' : 'Local Secure Fallback (Browser)';
+function mapJobRow(row: Record<string, unknown>): JobCard {
+  const estimateRaw = row.estimate ?? row.estimated_cost ?? 0;
+  const paidRaw = row.paid_amount ?? row.advance_paid ?? 0;
+  const finalRaw = row.final_amount !== undefined ? row.final_amount : row.final_cost;
+
+  const estimatedCost = Number.isFinite(Number(estimateRaw)) ? Math.max(0, roundMoney(Number(estimateRaw))) : 0;
+  const advancePaid = Number.isFinite(Number(paidRaw)) ? Math.max(0, roundMoney(Number(paidRaw))) : 0;
+  const finalCost =
+    finalRaw !== null && finalRaw !== undefined && finalRaw !== '' && Number.isFinite(Number(finalRaw))
+      ? Math.max(0, roundMoney(Number(finalRaw)))
+      : null;
+
+  const billing = calculateJobBilling(estimatedCost, advancePaid, finalCost);
+  const { itemType, itemModel } = parseItem(row.item ?? row.item_type);
+  const createdAt = typeof row.created_at === 'string' ? row.created_at : new Date().toISOString();
+  const updatedAt = typeof row.updated_at === 'string' ? row.updated_at : createdAt;
+
+  return {
+    id: String(row.id ?? ''),
+    shopId: String(row.shop_id ?? ''),
+    jobCode: String(row.job_no ?? row.job_code ?? ''),
+    customerName: String(row.customer_name ?? ''),
+    customerPhone: normalizePhone(String(row.customer_phone ?? '')),
+    itemType,
+    itemModel,
+    problem: String(row.problem ?? ''),
+    photoDataUrl: typeof row.photo_path === 'string' && row.photo_path ? row.photo_path : null,
+    photoFilename: null,
+    estimatedCost,
+    advancePaid: billing.advancePaid,
+    finalCost,
+    // Always recomputed from final/estimate - paid_amount; never trusted from client or stale column
+    balanceAmount: billing.balanceAmount,
+    status: normalizeStatus(row.status),
+    deliveryDate: typeof row.delivery_date === 'string' ? row.delivery_date : '',
+    dpdpConsent: true,
+    dpdpConsentAt: createdAt,
+    notes: typeof row.notes === 'string' ? row.notes : '',
+    createdAt,
+    updatedAt,
+  };
 }
 
-export async function getActiveSessionShop(): Promise<ShopProfile | null> {
+/** Generate next sequential JOB-1001, JOB-1002... based on existing jobs count for the shop */
+export function computeNextJobNo(existingJobs: readonly Pick<JobCard, 'jobCode'>[]): string {
+  const fromCount = 1001 + existingJobs.length;
+  const maxExisting = existingJobs.reduce((max, j) => {
+    const match = j.jobCode.match(/(\d+)$/);
+    return match ? Math.max(max, Number(match[1])) : max;
+  }, 1000);
+  return formatJobCode(Math.max(fromCount, maxExisting + 1));
+}
+
+export async function getAuthUser(): Promise<AuthUser | null> {
   const supabase = getSupabaseClient();
-  if (supabase) {
-    const { data } = await supabase.auth.getUser();
-    if (!data.user) return null;
-    const { data: shopRow } = await supabase
-      .from('shops')
-      .select('*')
-      .eq('id', data.user.id)
-      .single();
-    if (!shopRow) return null;
-    return {
-      id: shopRow.id,
-      shopName: shopRow.shop_name,
-      ownerName: shopRow.owner_name,
-      email: data.user.email ?? '',
-      phone: shopRow.phone,
-      address: shopRow.address ?? '',
-      role: shopRow.role,
-      plan: shopRow.plan,
-      planValidUntil: shopRow.plan_valid_until,
-      dpdpConsentAt: shopRow.dpdp_consent_at,
-      nextJobNumber: shopRow.next_job_number ?? 1001,
-      createdAt: shopRow.created_at,
-    };
-  }
-
-  const session = readJson<{ shopId: string; issuedAt: number } | null>(STORAGE_KEYS.session, null);
-  if (!session) return null;
-  const accounts = readJson<LocalAccountRecord[]>(STORAGE_KEYS.users, []);
-  const match = accounts.find((acc) => acc.shop.id === session.shopId);
-  if (!match) {
-    window.localStorage.removeItem(STORAGE_KEYS.session);
-    return null;
-  }
-  return match.shop;
+  if (!supabase) return null;
+  const { data, error } = await supabase.auth.getUser();
+  if (error || !data.user) return null;
+  return {
+    id: data.user.id,
+    email: data.user.email ?? '',
+  };
 }
 
-export async function signupShop(params: {
-  shopName: string;
-  ownerName: string;
-  email: string;
-  phone: string;
-  password: string;
-  address?: string;
-  dpdpConsent: boolean;
-}): Promise<{ ok: true; shop: ShopProfile } | { ok: false; error: string }> {
-  const rl = getRateLimitStatus('auth');
-  if (!rl.allowed) {
+export function subscribeToAuthChanges(
+  onChange: (user: AuthUser | null) => void,
+): () => void {
+  const supabase = getSupabaseClient();
+  if (!supabase) return () => {};
+  const {
+    data: { subscription },
+  } = supabase.auth.onAuthStateChange((_event, session) => {
+    if (session?.user) {
+      onChange({
+        id: session.user.id,
+        email: session.user.email ?? '',
+      });
+    } else {
+      onChange(null);
+    }
+  });
+  return () => {
+    subscription.unsubscribe();
+  };
+}
+
+export async function getShopByOwnerId(
+  user: AuthUser,
+): Promise<{ ok: true; shop: ShopProfile | null } | { ok: false; error: string }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
+  const { data, error } = await supabase
+    .from('shops')
+    .select('*')
+    .eq('owner_id', user.id)
+    .maybeSingle();
+
+  if (error) {
     return {
       ok: false,
-      error: `Bahut zyada galat koshish hui. ${Math.ceil(rl.remainingLockMs / 60000)} minute baad try karo.`,
+      error: `Shop profile load nahi ho paya: ${error.message}`,
     };
   }
+  if (!data) {
+    return { ok: true, shop: null };
+  }
+  return { ok: true, shop: mapShopRow(data as Record<string, unknown>, user.email) };
+}
+
+export async function createShopProfile(
+  user: AuthUser,
+  params: { shopName: string; ownerName: string; phone: string; address: string },
+): Promise<{ ok: true; shop: ShopProfile } | { ok: false; error: string }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
 
   const shopName = sanitizeText(params.shopName, 80);
   const ownerName = sanitizeText(params.ownerName, 80);
-  const email = params.email.trim().toLowerCase();
   const phone = normalizePhone(params.phone);
-  const address = sanitizeText(params.address ?? '', 180);
+  const address = sanitizeText(params.address, 180);
 
-  if (shopName.length < 2) return { ok: false, error: 'Shop ka naam kam se kam 2 akshar ka daalo.' };
-  if (ownerName.length < 2) return { ok: false, error: 'Owner ka naam daalo.' };
-  if (!isValidEmail(email)) return { ok: false, error: 'Valid email address daalo.' };
-  if (!isValidIndianPhone(phone)) return { ok: false, error: 'Sahi 10-digit Indian mobile number daalo.' };
-  if (params.password.length < 8) {
-    return { ok: false, error: 'Password kam se kam 8 characters ka rakho.' };
+  if (shopName.length < 2) {
+    return { ok: false, error: 'Shop ka naam kam se kam 2 akshar ka daalo.' };
   }
-  if (!params.dpdpConsent) {
-    return { ok: false, error: 'Account banane ke liye DPDP privacy consent tick karna zaroori hai.' };
+  if (ownerName.length < 2) {
+    return { ok: false, error: 'Owner ka naam kam se kam 2 akshar ka daalo.' };
+  }
+  if (!isValidIndianPhone(phone)) {
+    return { ok: false, error: 'Sahi 10-digit Indian mobile number daalo.' };
   }
 
-  const supabase = getSupabaseClient();
-  if (supabase) {
-    const { data, error } = await supabase.auth.signUp({ email, password: params.password });
-    if (error || !data.user) {
-      bumpRateLimit('auth');
-      return { ok: false, error: error?.message ?? 'Signup fail hua. Dobara try karo.' };
-    }
-    const { error: profileErr } = await supabase.from('shops').insert({
-      id: data.user.id,
+  const { data, error } = await supabase
+    .from('shops')
+    .insert({
+      owner_id: user.id,
       shop_name: shopName,
       owner_name: ownerName,
       phone,
       address,
-      role: 'owner',
-      plan: 'free',
-      dpdp_consent_at: new Date().toISOString(),
-    });
-    if (profileErr) {
-      return { ok: false, error: 'Shop profile save nahi ho paya.' };
-    }
-    resetRateLimit('auth');
-    const shop = await getActiveSessionShop();
-    if (!shop) return { ok: false, error: 'Email verify karne ke baad login karo.' };
-    return { ok: true, shop };
+    })
+    .select('*')
+    .single();
+
+  if (error || !data) {
+    return {
+      ok: false,
+      error: error?.message ?? 'Shop details save nahi ho paaye. Dobara try karo.',
+    };
   }
 
-  const accounts = readJson<LocalAccountRecord[]>(STORAGE_KEYS.users, []);
-  if (accounts.some((a) => a.shop.email === email)) {
-    bumpRateLimit('auth');
-    return { ok: false, error: 'Ye email pehle se registered hai. Login karo.' };
-  }
-
-  const now = new Date().toISOString();
-  const salt = randomHex(16);
-  const hash = await hashPassword(params.password, salt);
-
-  const newShop: ShopProfile = {
-    id: crypto.randomUUID(),
-    shopName,
-    ownerName,
-    email,
-    phone,
-    address,
-    role: 'owner',
-    plan: 'free',
-    planValidUntil: null,
-    dpdpConsentAt: now,
-    nextJobNumber: 1001,
-    createdAt: now,
-  };
-
-  accounts.push({ shop: newShop, passwordSalt: salt, passwordHash: hash });
-  writeJson(STORAGE_KEYS.users, accounts);
-  writeJson(STORAGE_KEYS.session, { shopId: newShop.id, issuedAt: Date.now() });
-  resetRateLimit('auth');
-  return { ok: true, shop: newShop };
+  return { ok: true, shop: mapShopRow(data as Record<string, unknown>, user.email) };
 }
 
-export async function loginShop(
+export async function signupWithEmail(params: {
+  email: string;
+  password: string;
+  dpdpConsent: boolean;
+}): Promise<
+  | { ok: true; user: AuthUser | null; needsEmailConfirmation: boolean }
+  | { ok: false; error: string }
+> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
+  const rl = getRateLimitStatus('auth');
+  if (!rl.allowed) {
+    const mins = Math.max(1, Math.ceil(rl.remainingLockMs / 60000));
+    return {
+      ok: false,
+      error: `Bahut zyada galat koshish hui. ${mins} minute baad try karo.`,
+    };
+  }
+
+  const email = params.email.trim().toLowerCase();
+  if (!isValidEmail(email)) return { ok: false, error: 'Valid email address daalo.' };
+  if (params.password.length < 8) {
+    return { ok: false, error: 'Password kam se kam 8 characters ka rakho.' };
+  }
+  if (!params.dpdpConsent) {
+    return {
+      ok: false,
+      error: 'Account banane ke liye DPDP privacy consent tick karna zaroori hai.',
+    };
+  }
+
+  const { data, error } = await supabase.auth.signUp({
+    email,
+    password: params.password,
+  });
+
+  if (error) {
+    bumpRateLimit('auth');
+    return { ok: false, error: error.message || 'Signup fail hua. Dobara try karo.' };
+  }
+
+  resetRateLimit('auth');
+
+  // If email confirmation is enabled in Supabase, data.session will be null
+  if (!data.session || !data.user) {
+    return {
+      ok: true,
+      user: null,
+      needsEmailConfirmation: true,
+    };
+  }
+
+  return {
+    ok: true,
+    user: { id: data.user.id, email: data.user.email ?? email },
+    needsEmailConfirmation: false,
+  };
+}
+
+export async function loginWithEmail(
   emailRaw: string,
   password: string,
-): Promise<{ ok: true; shop: ShopProfile } | { ok: false; error: string }> {
+): Promise<{ ok: true; user: AuthUser } | { ok: false; error: string }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
   const rl = getRateLimitStatus('auth');
   if (!rl.allowed) {
     const mins = Math.max(1, Math.ceil(rl.remainingLockMs / 60000));
@@ -291,57 +411,39 @@ export async function loginShop(
     const left = Math.max(0, 5 - next.attempts);
     return {
       ok: false,
-      error: left > 0 ? `Email ya password galat hai. ${left} attempt bache.` : '5 galat attempts ke baad account 5 minute ke liye lock ho gaya.',
+      error:
+        left > 0
+          ? `Email ya password galat hai. ${left} attempt bache.`
+          : '5 galat attempts ke baad login 5 minute ke liye lock ho gaya.',
     };
   }
 
-  const supabase = getSupabaseClient();
-  if (supabase) {
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) {
-      const next = bumpRateLimit('auth');
-      const left = Math.max(0, 5 - next.attempts);
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  if (error || !data.user) {
+    const msg = error?.message ?? '';
+    // Do not penalize rate limit solely for unverified email notice
+    if (/email not confirmed/i.test(msg)) {
       return {
         ok: false,
-        error: left > 0 ? `Galat email ya password. ${left} attempt bache.` : '5 galat attempts ke baad 5 minute lockout active hai.',
+        error: 'Pehle apna email inbox check karke account verify karo, phir login karein.',
       };
     }
-    resetRateLimit('auth');
-    const shop = await getActiveSessionShop();
-    if (!shop) return { ok: false, error: 'Shop profile nahi mila.' };
-    return { ok: true, shop };
-  }
-
-  const accounts = readJson<LocalAccountRecord[]>(STORAGE_KEYS.users, []);
-  const account = accounts.find((a) => a.shop.email === email);
-  if (!account) {
     const next = bumpRateLimit('auth');
     const left = Math.max(0, 5 - next.attempts);
     return {
       ok: false,
       error:
         left > 0
-          ? `Email ya password galat hai. ${left} attempt bache.`
-          : '5 galat attempts ke baad login 5 minute ke liye lock ho gaya.',
+          ? `Galat email ya password. ${left} attempt bache.`
+          : '5 galat attempts ke baad 5 minute lockout active hai.',
     };
   }
 
-  const checkHash = await hashPassword(password, account.passwordSalt);
-  if (checkHash !== account.passwordHash) {
-    const next = bumpRateLimit('auth');
-    const left = Math.max(0, 5 - next.attempts);
-    return {
-      ok: false,
-      error:
-        left > 0
-          ? `Email ya password galat hai. ${left} attempt bache.`
-          : '5 galat attempts ke baad login 5 minute ke liye lock ho gaya.',
-    };
-  }
-
-  writeJson(STORAGE_KEYS.session, { shopId: account.shop.id, issuedAt: Date.now() });
   resetRateLimit('auth');
-  return { ok: true, shop: account.shop };
+  return {
+    ok: true,
+    user: { id: data.user.id, email: data.user.email ?? email },
+  };
 }
 
 export async function logoutShop(): Promise<void> {
@@ -349,17 +451,17 @@ export async function logoutShop(): Promise<void> {
   if (supabase) {
     await supabase.auth.signOut();
   }
-  try {
-    window.localStorage.removeItem(STORAGE_KEYS.session);
-  } catch {
-    // Ignore
-  }
 }
 
 export async function updateShopProfile(
   shopId: string,
+  ownerId: string,
+  email: string,
   updates: { shopName: string; ownerName: string; phone: string; address: string },
 ): Promise<{ ok: true; shop: ShopProfile } | { ok: false; error: string }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
   const shopName = sanitizeText(updates.shopName, 80);
   const ownerName = sanitizeText(updates.ownerName, 80);
   const phone = normalizePhone(updates.phone);
@@ -369,85 +471,74 @@ export async function updateShopProfile(
   if (ownerName.length < 2) return { ok: false, error: 'Owner naam valid nahi hai.' };
   if (!isValidIndianPhone(phone)) return { ok: false, error: 'Sahi 10-digit Indian phone daalo.' };
 
-  const supabase = getSupabaseClient();
-  if (supabase) {
-    const { error } = await supabase
-      .from('shops')
-      .update({ shop_name: shopName, owner_name: ownerName, phone, address, updated_at: new Date().toISOString() })
-      .eq('id', shopId);
-    if (error) return { ok: false, error: 'Profile update fail hua.' };
-    const refreshed = await getActiveSessionShop();
-    if (!refreshed) return { ok: false, error: 'Session expired.' };
-    return { ok: true, shop: refreshed };
+  const { data, error } = await supabase
+    .from('shops')
+    .update({
+      shop_name: shopName,
+      owner_name: ownerName,
+      phone,
+      address,
+    })
+    .eq('id', shopId)
+    .eq('owner_id', ownerId)
+    .select('*')
+    .single();
+
+  if (error || !data) {
+    return { ok: false, error: error?.message ?? 'Profile update fail hua.' };
   }
 
-  const accounts = readJson<LocalAccountRecord[]>(STORAGE_KEYS.users, []);
-  const idx = accounts.findIndex((a) => a.shop.id === shopId);
-  if (idx === -1) return { ok: false, error: 'Account nahi mila.' };
-
-  // Notice: plan & role fields are explicitly preserved — cannot be modified from profile update
-  accounts[idx].shop = {
-    ...accounts[idx].shop,
-    shopName,
-    ownerName,
-    phone,
-    address,
-  };
-  writeJson(STORAGE_KEYS.users, accounts);
-  return { ok: true, shop: accounts[idx].shop };
+  return { ok: true, shop: mapShopRow(data as Record<string, unknown>, email) };
 }
 
-export async function listShopJobs(shopId: string): Promise<JobCard[]> {
+export async function listShopJobs(
+  shopId: string,
+): Promise<{ ok: true; jobs: JobCard[] } | { ok: false; error: string }> {
   const supabase = getSupabaseClient();
-  if (supabase) {
-    const { data, error } = await supabase
-      .from('jobs')
-      .select('*')
-      .eq('shop_id', shopId)
-      .order('created_at', { ascending: false });
-    if (error || !data) return [];
-    return data.map((row) =>
-      hydrateJob({
-        id: row.id,
-        shopId: row.shop_id,
-        jobCode: row.job_code,
-        customerName: row.customer_name,
-        customerPhone: row.customer_phone,
-        itemType: row.item_type,
-        itemModel: row.item_model ?? '',
-        problem: row.problem,
-        photoDataUrl: row.photo_path ?? null,
-        photoFilename: null,
-        estimatedCost: Number(row.estimated_cost),
-        advancePaid: Number(row.advance_paid),
-        finalCost: row.final_cost !== null ? Number(row.final_cost) : null,
-        balanceAmount: Number(row.balance_amount),
-        status: row.status,
-        deliveryDate: row.delivery_date,
-        dpdpConsent: true,
-        dpdpConsentAt: row.dpdp_consent_at,
-        notes: row.notes ?? '',
-        createdAt: row.created_at,
-        updatedAt: row.updated_at,
-      }),
-    );
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
+  const orderedRes = await supabase
+    .from('jobs')
+    .select('*')
+    .eq('shop_id', shopId)
+    .order('created_at', { ascending: false });
+
+  if (!orderedRes.error && orderedRes.data) {
+    return {
+      ok: true,
+      jobs: orderedRes.data.map((row) => mapJobRow(row as Record<string, unknown>)),
+    };
   }
 
-  const allJobs = readJson<JobCard[]>(STORAGE_KEYS.jobs, []);
-  return allJobs
-    .filter((j) => j.shopId === shopId)
-    .map(hydrateJob)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  // Fallback query without order if table does not expose a created_at column
+  const fallbackRes = await supabase.from('jobs').select('*').eq('shop_id', shopId);
+  if (fallbackRes.error || !fallbackRes.data) {
+    return {
+      ok: false,
+      error: fallbackRes.error?.message ?? 'Jobs load nahi ho paaye.',
+    };
+  }
+
+  return {
+    ok: true,
+    jobs: fallbackRes.data.map((row) => mapJobRow(row as Record<string, unknown>)),
+  };
 }
 
 export async function createJobCard(
   shop: ShopProfile,
   input: CreateJobInput,
 ): Promise<{ ok: true; job: JobCard; nextJobNumber: number } | { ok: false; error: string }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
   const validation = validateCreateJobInput(input);
   if (!validation.ok) return validation;
 
-  const existingJobs = await listShopJobs(shop.id);
+  const existingRes = await listShopJobs(shop.id);
+  if (!existingRes.ok) return existingRes;
+
+  const existingJobs = existingRes.jobs;
   if (shop.plan === 'free' && existingJobs.length >= FREE_PLAN_JOB_LIMIT) {
     return {
       ok: false,
@@ -456,108 +547,45 @@ export async function createJobCard(
   }
 
   const clean = validation.sanitized;
-  const billing = calculateJobBilling(clean.estimatedCost, clean.advancePaid, null);
-  const now = new Date().toISOString();
+  const jobNo = computeNextJobNo(existingJobs);
+  const seqMatch = jobNo.match(/(\d+)$/);
+  const nextSeq = seqMatch ? Number(seqMatch[1]) + 1 : 1001 + existingJobs.length + 1;
+  const itemText = serializeItem(clean.itemType, clean.itemModel);
 
-  // Always compute next code sequentially starting at JOB-1001
-  const maxExisting = existingJobs.reduce((max, j) => {
-    const match = j.jobCode.match(/(\d+)$/);
-    return match ? Math.max(max, Number(match[1])) : max;
-  }, shop.nextJobNumber - 1);
-  const seq = Math.max(1001, shop.nextJobNumber, maxExisting + 1);
-  const jobCode = formatJobCode(seq);
+  const { data, error } = await supabase
+    .from('jobs')
+    .insert({
+      shop_id: shop.id,
+      job_no: jobNo,
+      customer_name: clean.customerName,
+      customer_phone: clean.customerPhone,
+      item: itemText,
+      problem: clean.problem,
+      status: 'Pending',
+      estimate: clean.estimatedCost,
+      final_amount: null,
+      paid_amount: clean.advancePaid,
+    })
+    .select('*')
+    .single();
 
-  const supabase = getSupabaseClient();
-  if (supabase) {
-    const { data, error } = await supabase
-      .from('jobs')
-      .insert({
-        shop_id: shop.id,
-        job_code: jobCode,
-        customer_name: clean.customerName,
-        customer_phone: clean.customerPhone,
-        item_type: clean.itemType,
-        item_model: clean.itemModel ?? '',
-        problem: clean.problem,
-        photo_path: clean.photoDataUrl ?? null,
-        estimated_cost: clean.estimatedCost,
-        advance_paid: clean.advancePaid,
-        final_cost: null,
-        status: 'Pending',
-        delivery_date: clean.deliveryDate,
-        dpdp_consent: true,
-        dpdp_consent_at: now,
-        notes: clean.notes ?? '',
-      })
-      .select()
-      .single();
-
-    if (error || !data) {
-      return { ok: false, error: 'Job card save nahi ho paya. Dobara try karo.' };
-    }
-    await supabase.from('shops').update({ next_job_number: seq + 1 }).eq('id', shop.id);
-    const created = hydrateJob({
-      id: data.id,
-      shopId: shop.id,
-      jobCode: data.job_code,
-      customerName: data.customer_name,
-      customerPhone: data.customer_phone,
-      itemType: data.item_type,
-      itemModel: data.item_model ?? '',
-      problem: data.problem,
-      photoDataUrl: data.photo_path ?? null,
-      photoFilename: clean.photoFilename ?? null,
-      estimatedCost: Number(data.estimated_cost),
-      advancePaid: Number(data.advance_paid),
-      finalCost: null,
-      balanceAmount: Number(data.balance_amount),
-      status: data.status,
-      deliveryDate: data.delivery_date,
-      dpdpConsent: true,
-      dpdpConsentAt: now,
-      notes: data.notes ?? '',
-      createdAt: data.created_at,
-      updatedAt: data.updated_at,
-    });
-    return { ok: true, job: created, nextJobNumber: seq + 1 };
+  if (error || !data) {
+    return {
+      ok: false,
+      error: error?.message ?? 'Job card save nahi ho paya. Dobara try karo.',
+    };
   }
 
-  const newJob: JobCard = {
-    id: crypto.randomUUID(),
-    shopId: shop.id,
-    jobCode,
-    customerName: clean.customerName,
-    customerPhone: clean.customerPhone,
-    itemType: clean.itemType,
-    itemModel: clean.itemModel ?? '',
-    problem: clean.problem,
-    photoDataUrl: clean.photoDataUrl ?? null,
-    photoFilename: clean.photoFilename ?? null,
-    estimatedCost: clean.estimatedCost,
-    advancePaid: clean.advancePaid,
-    finalCost: null,
-    balanceAmount: billing.balanceAmount,
-    status: 'Pending',
-    deliveryDate: clean.deliveryDate,
-    dpdpConsent: true,
-    dpdpConsentAt: now,
-    notes: clean.notes ?? '',
-    createdAt: now,
-    updatedAt: now,
+  const mapped = mapJobRow(data as Record<string, unknown>);
+  return {
+    ok: true,
+    job: {
+      ...mapped,
+      deliveryDate: mapped.deliveryDate || clean.deliveryDate,
+      notes: mapped.notes || (clean.notes ?? ''),
+    },
+    nextJobNumber: nextSeq,
   };
-
-  const allJobs = readJson<JobCard[]>(STORAGE_KEYS.jobs, []);
-  allJobs.unshift(newJob);
-  writeJson(STORAGE_KEYS.jobs, allJobs);
-
-  const accounts = readJson<LocalAccountRecord[]>(STORAGE_KEYS.users, []);
-  const accIdx = accounts.findIndex((a) => a.shop.id === shop.id);
-  if (accIdx !== -1) {
-    accounts[accIdx].shop.nextJobNumber = seq + 1;
-    writeJson(STORAGE_KEYS.users, accounts);
-  }
-
-  return { ok: true, job: newJob, nextJobNumber: seq + 1 };
 }
 
 export async function updateJobDetails(
@@ -571,6 +599,9 @@ export async function updateJobDetails(
     deliveryDate?: string;
   },
 ): Promise<{ ok: true; job: JobCard } | { ok: false; error: string }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
   if (updates.finalCost !== undefined && updates.finalCost !== null) {
     const check = validateMoneyAmount(updates.finalCost, 'Final cost');
     if (!check.ok) return check;
@@ -580,107 +611,63 @@ export async function updateJobDetails(
     if (!check.ok) return check;
   }
 
-  const supabase = getSupabaseClient();
-  if (supabase) {
-    const payload: Record<string, unknown> = { updated_at: new Date().toISOString() };
-    if (updates.status) payload.status = updates.status;
-    if (updates.finalCost !== undefined) payload.final_cost = updates.finalCost;
-    if (updates.advancePaid !== undefined) payload.advance_paid = updates.advancePaid;
-    if (updates.notes !== undefined) payload.notes = sanitizeText(updates.notes, 400);
-    if (updates.deliveryDate) payload.delivery_date = updates.deliveryDate;
-
-    const { data, error } = await supabase
-      .from('jobs')
-      .update(payload)
-      .eq('id', jobId)
-      .eq('shop_id', shopId)
-      .select()
-      .single();
-
-    if (error || !data) return { ok: false, error: 'Job update nahi ho paya.' };
-    return {
-      ok: true,
-      job: hydrateJob({
-        id: data.id,
-        shopId: data.shop_id,
-        jobCode: data.job_code,
-        customerName: data.customer_name,
-        customerPhone: data.customer_phone,
-        itemType: data.item_type,
-        itemModel: data.item_model ?? '',
-        problem: data.problem,
-        photoDataUrl: data.photo_path ?? null,
-        photoFilename: null,
-        estimatedCost: Number(data.estimated_cost),
-        advancePaid: Number(data.advance_paid),
-        finalCost: data.final_cost !== null ? Number(data.final_cost) : null,
-        balanceAmount: Number(data.balance_amount),
-        status: data.status,
-        deliveryDate: data.delivery_date,
-        dpdpConsent: true,
-        dpdpConsentAt: data.dpdp_consent_at,
-        notes: data.notes ?? '',
-        createdAt: data.created_at,
-        updatedAt: data.updated_at,
-      }),
-    };
+  const payload: Record<string, unknown> = {};
+  if (updates.status) payload.status = updates.status;
+  if (updates.finalCost !== undefined) {
+    payload.final_amount = updates.finalCost !== null ? roundMoney(updates.finalCost) : null;
+  }
+  if (updates.advancePaid !== undefined) {
+    payload.paid_amount = roundMoney(updates.advancePaid);
   }
 
-  const allJobs = readJson<JobCard[]>(STORAGE_KEYS.jobs, []);
-  const idx = allJobs.findIndex((j) => j.id === jobId && j.shopId === shopId);
-  if (idx === -1) return { ok: false, error: 'Job card nahi mila ya access denied hai.' };
+  const { data, error } = await supabase
+    .from('jobs')
+    .update(payload)
+    .eq('id', jobId)
+    .eq('shop_id', shopId)
+    .select('*')
+    .single();
 
-  const current = allJobs[idx];
-  const nextFinal = updates.finalCost !== undefined ? updates.finalCost : current.finalCost;
-  const nextAdv = updates.advancePaid !== undefined ? roundMoney(updates.advancePaid) : current.advancePaid;
-  const billing = calculateJobBilling(current.estimatedCost, nextAdv, nextFinal);
+  if (error || !data) {
+    return { ok: false, error: error?.message ?? 'Job update nahi ho paya.' };
+  }
 
-  const updated: JobCard = {
-    ...current,
-    status: updates.status ?? current.status,
-    finalCost: nextFinal !== null ? roundMoney(nextFinal) : null,
-    advancePaid: billing.advancePaid,
-    balanceAmount: billing.balanceAmount,
-    notes: updates.notes !== undefined ? sanitizeText(updates.notes, 400) : current.notes,
-    deliveryDate: updates.deliveryDate ?? current.deliveryDate,
-    updatedAt: new Date().toISOString(),
+  const mapped = mapJobRow(data as Record<string, unknown>);
+  return {
+    ok: true,
+    job: {
+      ...mapped,
+      notes: updates.notes !== undefined ? sanitizeText(updates.notes, 400) : mapped.notes,
+      deliveryDate: updates.deliveryDate ?? mapped.deliveryDate,
+    },
   };
-
-  allJobs[idx] = updated;
-  writeJson(STORAGE_KEYS.jobs, allJobs);
-  return { ok: true, job: updated };
 }
 
-/** DPDP Act Right to Erasure: permanently removes a customer's job card & photo */
+/** DPDP Act Right to Erasure: permanently removes a customer's job card */
 export async function deleteJobCard(
   shopId: string,
   jobId: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const supabase = getSupabaseClient();
-  if (supabase) {
-    const { error } = await supabase.from('jobs').delete().eq('id', jobId).eq('shop_id', shopId);
-    if (error) return { ok: false, error: 'Delete fail hua.' };
-    return { ok: true };
-  }
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
 
-  const allJobs = readJson<JobCard[]>(STORAGE_KEYS.jobs, []);
-  const filtered = allJobs.filter((j) => !(j.id === jobId && j.shopId === shopId));
-  if (filtered.length === allJobs.length) {
-    return { ok: false, error: 'Job nahi mila ya delete permission nahi hai.' };
-  }
-  writeJson(STORAGE_KEYS.jobs, filtered);
+  const { error } = await supabase.from('jobs').delete().eq('id', jobId).eq('shop_id', shopId);
+  if (error) return { ok: false, error: error.message || 'Delete fail hua.' };
   return { ok: true };
 }
 
 /**
  * IDOR-Safe Public Tracking:
  * STRICTLY requires BOTH exact Job ID AND matching 10-digit Indian phone number.
- * Rate limited to 5 failed attempts -> 5-minute lockout.
+ * Executed via Supabase RPC `track_job` so public visitors can never list other customers' jobs.
  */
 export async function trackJobPublic(
   rawJobCode: string,
   rawPhone: string,
 ): Promise<{ ok: true; result: PublicTrackingResult } | { ok: false; error: string }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
   const rl = getRateLimitStatus('track');
   if (!rl.allowed) {
     const mins = Math.max(1, Math.ceil(rl.remainingLockMs / 60000));
@@ -705,55 +692,33 @@ export async function trackJobPublic(
     };
   }
 
-  const supabase = getSupabaseClient();
-  if (supabase) {
-    const { data, error } = await supabase.rpc('track_job', {
-      p_job_code: jobCode,
-      p_phone: phone,
-    });
-    const row = Array.isArray(data) ? data[0] : data;
-    if (error || !row) {
-      const next = bumpRateLimit('track');
-      const left = Math.max(0, 5 - next.attempts);
+  const { data, error } = await supabase.rpc('track_job', {
+    p_job_code: jobCode,
+    p_phone: phone,
+  });
+
+  if (error) {
+    // Do not penalize user attempt count if RPC function is missing in database
+    if (/could not find the function|does not exist|schema cache/i.test(error.message)) {
       return {
         ok: false,
         error:
-          left > 0
-            ? `Job ID ya mobile number match nahi hua. (${left} attempt bache)`
-            : '5 galat koshish ke baad tracking search 5 minute ke liye lock ho gaya.',
+          'Public tracking abhi Supabase me enable nahi hai. supabase/schema.sql se track_job RPC function run karein.',
       };
     }
-    resetRateLimit('track');
-    const billing = calculateJobBilling(
-      Number(row.estimated_cost),
-      Number(row.advance_paid),
-      row.final_cost !== null ? Number(row.final_cost) : null,
-    );
+    const next = bumpRateLimit('track');
+    const left = Math.max(0, 5 - next.attempts);
     return {
-      ok: true,
-      result: {
-        jobCode: row.job_code,
-        shopName: row.shop_name,
-        itemType: row.item_type,
-        itemModel: row.item_model ?? '',
-        status: row.status,
-        deliveryDate: row.delivery_date,
-        estimatedCost: Number(row.estimated_cost),
-        finalCost: row.final_cost !== null ? Number(row.final_cost) : null,
-        advancePaid: billing.advancePaid,
-        balanceAmount: billing.balanceAmount,
-        updatedAt: row.updated_at,
-      },
+      ok: false,
+      error:
+        left > 0
+          ? `Job ID ya mobile number match nahi hua. (${left} attempt bache)`
+          : '5 galat koshish ke baad tracking search 5 minute ke liye lock ho gaya.',
     };
   }
 
-  const allJobs = readJson<JobCard[]>(STORAGE_KEYS.jobs, []);
-  const accounts = readJson<LocalAccountRecord[]>(STORAGE_KEYS.users, []);
-  const matched = allJobs.find(
-    (j) => j.jobCode.toUpperCase() === jobCode && normalizePhone(j.customerPhone) === phone,
-  );
-
-  if (!matched) {
+  const row = (Array.isArray(data) ? data[0] : data) as Record<string, unknown> | undefined;
+  if (!row) {
     const next = bumpRateLimit('track');
     const left = Math.max(0, 5 - next.attempts);
     return {
@@ -766,41 +731,48 @@ export async function trackJobPublic(
   }
 
   resetRateLimit('track');
-  const shop = accounts.find((a) => a.shop.id === matched.shopId)?.shop;
-  const billing = calculateJobBilling(matched.estimatedCost, matched.advancePaid, matched.finalCost);
 
-  // Return strictly minimal public fields (DPDP data minimization — no customer phone/name leaked back)
+  const estimateNum = Number(row.estimate ?? row.estimated_cost ?? 0);
+  const paidNum = Number(row.paid_amount ?? row.advance_paid ?? 0);
+  const rawFinal = row.final_amount !== undefined ? row.final_amount : row.final_cost;
+  const finalNum =
+    rawFinal !== null && rawFinal !== undefined && rawFinal !== '' && Number.isFinite(Number(rawFinal))
+      ? Number(rawFinal)
+      : null;
+
+  const billing = calculateJobBilling(estimateNum, paidNum, finalNum);
+  const { itemType, itemModel } = parseItem(row.item ?? row.item_type);
+
   return {
     ok: true,
     result: {
-      jobCode: matched.jobCode,
-      shopName: shop?.shopName ?? 'RepairWala Partner Shop',
-      itemType: matched.itemType,
-      itemModel: matched.itemModel,
-      status: matched.status,
-      deliveryDate: matched.deliveryDate,
-      estimatedCost: matched.estimatedCost,
-      finalCost: matched.finalCost,
+      jobCode: String(row.job_no ?? row.job_code ?? jobCode),
+      shopName: String(row.shop_name ?? '').trim() || 'Repair Shop',
+      itemType,
+      itemModel,
+      status: normalizeStatus(row.status),
+      deliveryDate: typeof row.delivery_date === 'string' ? row.delivery_date : '',
+      estimatedCost: Number.isFinite(estimateNum) ? estimateNum : 0,
+      finalCost: finalNum,
       advancePaid: billing.advancePaid,
       balanceAmount: billing.balanceAmount,
-      updatedAt: matched.updatedAt,
+      updatedAt:
+        typeof row.updated_at === 'string'
+          ? row.updated_at
+          : typeof row.created_at === 'string'
+          ? row.created_at
+          : new Date().toISOString(),
     },
   };
 }
 
 /**
- * Payment Upgrade Intent Creator (Idempotent).
+ * Payment Upgrade Intent Creator (in-memory only).
  * IMPORTANT: Never marks plan='pro' on the client! Real activation only occurs via
  * HMAC-verified Razorpay / Dodo webhook inside `supabase/functions/payment-webhook/index.ts`.
  */
 export function createProPaymentIntent(provider: 'razorpay' | 'dodo'): PaymentIntentRecord {
-  const existing = readJson<PaymentIntentRecord[]>(STORAGE_KEYS.payments, []);
-  const pending = existing.find(
-    (p) => p.provider === provider && p.status === 'awaiting_webhook',
-  );
-  if (pending) return pending;
-
-  const intent: PaymentIntentRecord = {
+  return {
     idempotencyKey: `rw_pro_${crypto.randomUUID()}`,
     provider,
     amountPaise: PRO_PLAN_PRICE_PAISE,
@@ -808,39 +780,33 @@ export function createProPaymentIntent(provider: 'razorpay' | 'dodo'): PaymentIn
     status: 'awaiting_webhook',
     createdAt: new Date().toISOString(),
   };
-  existing.unshift(intent);
-  writeJson(STORAGE_KEYS.payments, existing);
-  return intent;
 }
 
 export async function joinWaitlist(
   emailRaw: string,
   shopCategory: ItemCategory,
 ): Promise<{ ok: true; message: string } | { ok: false; error: string }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
   const email = emailRaw.trim().toLowerCase();
   if (!isValidEmail(email)) {
     return { ok: false, error: 'Sahi email address daalo.' };
   }
 
-  const supabase = getSupabaseClient();
-  if (supabase) {
-    const { error } = await supabase.from('waitlist').insert({
-      email,
-      shop_category: shopCategory,
-    });
-    if (error && error.code !== '23505') {
-      return { ok: false, error: 'Waitlist join karne me problem aayi.' };
+  const { error } = await supabase.from('waitlist').insert({
+    email,
+    shop_category: shopCategory,
+  });
+
+  if (error) {
+    if (error.code === '23505') {
+      return { ok: true, message: 'Aapka email pehle se waitlist me hai.' };
     }
-    return { ok: true, message: 'Aap waitlist me add ho gaye. Launch updates email pe milenge.' };
+    return { ok: false, error: 'Waitlist join karne me problem aayi.' };
   }
 
-  const list = readJson<WaitlistEntry[]>(STORAGE_KEYS.waitlist, []);
-  if (list.some((item) => item.email === email)) {
-    return { ok: true, message: 'Aapka email pehle se waitlist me hai.' };
-  }
-  list.push({ email, shopCategory, createdAt: new Date().toISOString() });
-  writeJson(STORAGE_KEYS.waitlist, list);
-  return { ok: true, message: 'Badhai! Aap RepairWala early access waitlist me jud gaye.' };
+  return { ok: true, message: 'Aap waitlist me add ho gaye. Launch updates email pe milenge.' };
 }
 
 /** DPDP Act Data Export for the authenticated shop owner */
@@ -857,16 +823,13 @@ export function exportShopDataJson(shop: ShopProfile, jobs: JobCard[]): string {
   );
 }
 
-/** DPDP Act Complete Local Erasure for a shop owner */
-export async function wipeAllShopJobs(shopId: string): Promise<void> {
+/** DPDP Act Complete Erasure for a shop owner */
+export async function wipeAllShopJobs(
+  shopId: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
   const supabase = getSupabaseClient();
-  if (supabase) {
-    await supabase.from('jobs').delete().eq('shop_id', shopId);
-    return;
-  }
-  const allJobs = readJson<JobCard[]>(STORAGE_KEYS.jobs, []);
-  writeJson(
-    STORAGE_KEYS.jobs,
-    allJobs.filter((j) => j.shopId !== shopId),
-  );
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+  const { error } = await supabase.from('jobs').delete().eq('shop_id', shopId);
+  if (error) return { ok: false, error: error.message || 'Delete fail hua.' };
+  return { ok: true };
 }

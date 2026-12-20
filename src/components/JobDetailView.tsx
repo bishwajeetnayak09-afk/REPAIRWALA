@@ -166,7 +166,9 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
               <p className="font-mono text-xs text-[#8f8fa0] mt-0.5">+91 {shop.phone.trim()}</p>
             )}
             {shop.address && <p className="text-xs text-[#7d7d8c] mt-0.5">{shop.address}</p>}
-            <p className="font-mono text-xs text-[#9b9ba8] mt-1">Delivery: {job.deliveryDate}</p>
+            {job.deliveryDate && (
+              <p className="font-mono text-xs text-[#9b9ba8] mt-1">Delivery: {job.deliveryDate}</p>
+            )}
           </div>
         </div>
 
@@ -230,7 +232,7 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
         </div>
 
         <p className="hidden print-only text-xs text-neutral-600 border-t border-neutral-300 pt-4">
-          Thank you for trusting {shop.shopName}. Track your repair status online with Job ID{' '}
+          Thank you for trusting {effectiveShopName}. Track your repair status online with Job ID{' '}
           {job.jobCode} and your registered phone number.
         </p>
       </div>

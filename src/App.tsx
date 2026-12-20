@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type {
   AppRoute,
+  AuthUser,
   CreateJobInput,
   JobCard,
   JobStatus,
@@ -10,13 +11,17 @@ import {
   clearLegacyDummyStorage,
   createJobCard,
   deleteJobCard,
-  getActiveSessionShop,
+  getAuthUser,
+  getShopByOwnerId,
   listShopJobs,
   logoutShop,
+  subscribeToAuthChanges,
   updateJobDetails,
 } from './lib/repository';
+import { isSupabaseConfigured, SUPABASE_ENV_MISSING_MESSAGE } from './lib/supabase';
 import { LandingPage } from './components/LandingPage';
 import { AuthPage } from './components/AuthPage';
+import { ShopSetupView } from './components/ShopSetupView';
 import { TrackingPage } from './components/TrackingPage';
 import { LegalPage } from './components/LegalPages';
 import { DashboardShell } from './components/DashboardShell';
@@ -52,8 +57,11 @@ export default function App() {
   const [route, setRoute] = useState<AppRoute>(() =>
     typeof window !== 'undefined' ? parseRouteFromPathname(window.location.pathname) : '/',
   );
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [shop, setShop] = useState<ShopProfile | null>(null);
   const [jobs, setJobs] = useState<JobCard[]>([]);
+  const [needsShopSetup, setNeedsShopSetup] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
 
   const navigate = useCallback((target: AppRoute) => {
@@ -64,27 +72,76 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
 
-  // Boot: clear legacy dummy keys + verify real active session
+  const hydrateUserShop = useCallback(async (user: AuthUser | null) => {
+    setLoadError(null);
+    if (!user) {
+      setAuthUser(null);
+      setShop(null);
+      setJobs([]);
+      setNeedsShopSetup(false);
+      return;
+    }
+
+    setAuthUser(user);
+    const shopRes = await getShopByOwnerId(user);
+    if (!shopRes.ok) {
+      setShop(null);
+      setJobs([]);
+      setNeedsShopSetup(false);
+      setLoadError(shopRes.error);
+      return;
+    }
+
+    if (!shopRes.shop) {
+      setShop(null);
+      setJobs([]);
+      setNeedsShopSetup(true);
+      return;
+    }
+
+    setShop(shopRes.shop);
+    setNeedsShopSetup(false);
+    const jobsRes = await listShopJobs(shopRes.shop.id);
+    if (jobsRes.ok) {
+      setJobs(jobsRes.jobs);
+    } else {
+      setJobs([]);
+      setLoadError(jobsRes.error);
+    }
+  }, []);
+
+  // Boot: clear legacy dummy/local fallback keys + check real Supabase session
   useEffect(() => {
     clearLegacyDummyStorage();
     let mounted = true;
+
     (async () => {
-      const activeShop = await getActiveSessionShop();
+      if (!isSupabaseConfigured) {
+        if (mounted) setAuthReady(true);
+        return;
+      }
+      const user = await getAuthUser();
       if (!mounted) return;
-      if (activeShop && (activeShop.role === 'owner' || activeShop.role === 'staff')) {
-        setShop(activeShop);
-        const shopJobs = await listShopJobs(activeShop.id);
-        if (mounted) setJobs(shopJobs);
-      } else {
+      await hydrateUserShop(user);
+      if (mounted) setAuthReady(true);
+    })();
+
+    const unsubscribe = subscribeToAuthChanges((nextUser) => {
+      if (!mounted) return;
+      if (!nextUser) {
+        setAuthUser(null);
         setShop(null);
         setJobs([]);
+        setNeedsShopSetup(false);
+        setLoadError(null);
       }
-      setAuthReady(true);
-    })();
+    });
+
     return () => {
       mounted = false;
+      unsubscribe();
     };
-  }, []);
+  }, [hydrateUserShop]);
 
   // Sync browser back/forward history
   useEffect(() => {
@@ -95,18 +152,27 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  // Auth + Role protection guard on every protected route
+  // Auth protection guard on every protected route
   useEffect(() => {
     if (!authReady) return;
-    if (isProtectedRoute(route) && (!shop || (shop.role !== 'owner' && shop.role !== 'staff'))) {
+    if (isProtectedRoute(route) && !authUser && isSupabaseConfigured) {
       navigate('/login');
     }
-  }, [authReady, route, shop, navigate]);
+  }, [authReady, route, authUser, navigate]);
 
-  const handleAuthSuccess = async (authenticatedShop: ShopProfile) => {
-    setShop(authenticatedShop);
-    const shopJobs = await listShopJobs(authenticatedShop.id);
-    setJobs(shopJobs);
+  const handleAuthenticated = async (user: AuthUser) => {
+    setAuthReady(false);
+    await hydrateUserShop(user);
+    setAuthReady(true);
+    navigate('/dashboard');
+  };
+
+  const handleShopSetupComplete = async (createdShop: ShopProfile) => {
+    setShop(createdShop);
+    setNeedsShopSetup(false);
+    setLoadError(null);
+    const jobsRes = await listShopJobs(createdShop.id);
+    setJobs(jobsRes.ok ? jobsRes.jobs : []);
     navigate('/dashboard');
   };
 
@@ -144,16 +210,77 @@ export default function App() {
 
   const handleLogout = async () => {
     await logoutShop();
+    setAuthUser(null);
     setShop(null);
     setJobs([]);
+    setNeedsShopSetup(false);
+    setLoadError(null);
     navigate('/');
   };
+
+  // Show clear missing-env message when trying to access protected dashboard without env vars
+  if (isProtectedRoute(route) && !isSupabaseConfigured) {
+    return (
+      <div className="min-h-screen bg-[#050507] text-[#F5F5F7] flex items-center justify-center p-6">
+        <div className="rw-glass rounded-3xl p-8 max-w-md text-center space-y-4">
+          <h1 className="font-display text-2xl font-bold text-white">Supabase Setup Required</h1>
+          <p className="text-sm text-[#b4b4c0] leading-relaxed">{SUPABASE_ENV_MISSING_MESSAGE}</p>
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            className="min-h-[44px] rounded-full bg-white text-[#050507] px-6 text-sm font-semibold cursor-pointer"
+          >
+            Back to Home
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   // Prevent flashing protected content before session check finishes
   if (isProtectedRoute(route) && !authReady) {
     return (
       <div className="min-h-screen bg-[#050507] flex items-center justify-center text-sm text-[#9b9ba8]">
         Checking secure session...
+      </div>
+    );
+  }
+
+  // First login with no row in public.shops -> mandatory Shop Setup Form
+  if (isProtectedRoute(route) && authUser && needsShopSetup) {
+    return (
+      <ShopSetupView
+        user={authUser}
+        onComplete={handleShopSetupComplete}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
+  // Surface real Supabase load error cleanly instead of crashing or showing fake data
+  if (isProtectedRoute(route) && authUser && loadError && !shop) {
+    return (
+      <div className="min-h-screen bg-[#050507] text-[#F5F5F7] flex items-center justify-center p-6">
+        <div className="rw-glass rounded-3xl p-8 max-w-md text-center space-y-4">
+          <h1 className="font-display text-2xl font-bold text-white">Supabase Data Error</h1>
+          <p className="text-sm text-rose-200 leading-relaxed">{loadError}</p>
+          <div className="flex flex-wrap justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => hydrateUserShop(authUser)}
+              className="min-h-[44px] rounded-full bg-gradient-to-r from-violet-600 to-blue-600 px-6 text-sm font-semibold text-white cursor-pointer"
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="min-h-[44px] rounded-full border border-white/15 px-6 text-sm font-medium text-[#d4d4dc] cursor-pointer"
+            >
+              Logout
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -167,7 +294,11 @@ export default function App() {
       ) : route === '/privacy' || route === '/terms' || route === '/refund' ? (
         <LegalPage page={route.slice(1) as 'privacy' | 'terms' | 'refund'} onNavigate={navigate} />
       ) : route === '/login' || route === '/signup' ? (
-        <AuthPage mode={route === '/login' ? 'login' : 'signup'} onNavigate={navigate} onSuccess={handleAuthSuccess} />
+        <AuthPage
+          mode={route === '/login' ? 'login' : 'signup'}
+          onNavigate={navigate}
+          onAuthenticated={handleAuthenticated}
+        />
       ) : isProtectedRoute(route) && shop ? (
         <DashboardShell
           route={route}
@@ -182,7 +313,7 @@ export default function App() {
           onLogout={handleLogout}
         />
       ) : (
-        <LandingPage isAuthenticated={Boolean(shop)} onNavigate={navigate} />
+        <LandingPage isAuthenticated={Boolean(authUser)} onNavigate={navigate} />
       )}
     </>
   );

@@ -368,7 +368,7 @@ export function buildWhatsAppUrl(job: JobCard, shopName: string, mode: 'status' 
       `Job ID: ${job.jobCode}`,
       `Item: ${job.itemType}${job.itemModel ? ` (${job.itemModel})` : ''}`,
       `Status: ${job.status}`,
-      `Delivery Date: ${job.deliveryDate}`,
+      job.deliveryDate ? `Delivery Date: ${job.deliveryDate}` : '',
       `Baki Paisa: ${formatINR(billing.balanceAmount)}`,
       trackUrl ? `Track Karein: ${trackUrl}` : '',
     ]
