@@ -45,6 +45,7 @@ interface DashboardShellProps {
     updates: { status?: JobStatus; finalCost?: number | null; advancePaid?: number; notes?: string },
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
   onDeleteJob: (jobId: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onRefreshShop: () => Promise<ShopProfile | null>;
   onShopUpdated: (shop: ShopProfile) => void;
   onJobsCleared: () => void;
   onLogout: () => void;
@@ -60,6 +61,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   onCreateJob,
   onUpdateJob,
   onDeleteJob,
+  onRefreshShop,
   onShopUpdated,
   onJobsCleared,
   onLogout,
@@ -73,8 +75,14 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const stats = useMemo(() => computeDashboardStats(jobs, todayIso), [jobs, todayIso]);
   const monthlyJobCount = useMemo(() => countJobsInCalendarMonth(jobs), [jobs]);
   const planUsage = useMemo(
-    () => evaluateMonthlyJobLimit(shop.plan, monthlyJobCount, FREE_PLAN_JOB_LIMIT),
-    [shop.plan, monthlyJobCount],
+    () =>
+      evaluateMonthlyJobLimit(
+        shop.plan,
+        monthlyJobCount,
+        FREE_PLAN_JOB_LIMIT,
+        shop.planExpiresAt,
+      ),
+    [shop.plan, shop.planExpiresAt, monthlyJobCount],
   );
 
   const selectedJob = useMemo(
@@ -186,8 +194,15 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
           <div className="text-xs text-[#8f8fa0] space-y-1">
             <p className="text-white font-medium truncate">{shop.ownerName}</p>
             <p className="font-mono tabular-nums text-[#b4b4c0]">{planUsage.usageLabel}</p>
+            {planUsage.isExpiredPro && (
+              <p className="text-[11px] text-amber-300">Pro expired · Free plan active</p>
+            )}
           </div>
-          {!planUsage.isPro && (
+          {planUsage.isPro ? (
+            <div className="w-full rounded-xl border border-emerald-500/35 bg-emerald-950/35 px-3 py-2 text-[11px] font-medium text-emerald-200">
+              {planUsage.expiryLabel ? `Pro active till ${planUsage.expiryLabel}` : 'Pro active'}
+            </div>
+          ) : (
             <button
               type="button"
               onClick={() => setShowProModal(true)}
@@ -485,10 +500,19 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                   </h1>
                   <p className="mt-1.5 font-mono text-xs sm:text-sm text-[#b4b4c0] tabular-nums">
                     {planUsage.usageLabel}
+                    {planUsage.isExpiredPro && (
+                      <span className="text-amber-300"> · Pro expired</span>
+                    )}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2.5">
-                  {!planUsage.isPro && (
+                  {planUsage.isPro ? (
+                    <div className="inline-flex items-center justify-center min-h-[46px] rounded-full border border-emerald-500/40 bg-emerald-950/35 px-5 text-xs sm:text-sm font-semibold text-emerald-200 whitespace-nowrap">
+                      {planUsage.expiryLabel
+                        ? `Pro active till ${planUsage.expiryLabel}`
+                        : 'Pro active'}
+                    </div>
+                  ) : (
                     <button
                       type="button"
                       onClick={() => setShowProModal(true)}
@@ -643,8 +667,10 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
 
       {showProModal && (
         <ProPricingModal
-          currentPlan={shop.plan}
+          shop={shop}
           monthlyJobCount={monthlyJobCount}
+          onRefreshShop={onRefreshShop}
+          onNavigate={onNavigate}
           onClose={() => setShowProModal(false)}
         />
       )}

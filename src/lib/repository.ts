@@ -28,6 +28,7 @@ import {
   countJobsInCalendarMonth,
   evaluateRateLimit,
   formatJobCode,
+  isProPlanActive,
   isValidCategory,
   isValidEmail,
   isValidIndianPhone,
@@ -164,7 +165,18 @@ function mapShopRow(row: Record<string, unknown>, email: string): ShopProfile {
     address: String(row.address ?? '').trim(),
     role: normalizeRole(row.role),
     plan: normalizePlan(row.plan),
-    planValidUntil: typeof row.plan_valid_until === 'string' ? row.plan_valid_until : null,
+    planExpiresAt:
+      typeof row.plan_expires_at === 'string'
+        ? row.plan_expires_at
+        : typeof row.plan_valid_until === 'string'
+        ? row.plan_valid_until
+        : null,
+    planValidUntil:
+      typeof row.plan_expires_at === 'string'
+        ? row.plan_expires_at
+        : typeof row.plan_valid_until === 'string'
+        ? row.plan_valid_until
+        : null,
     dpdpConsentAt:
       typeof row.dpdp_consent_at === 'string'
         ? row.dpdp_consent_at
@@ -541,9 +553,9 @@ export async function createJobCard(
   if (!existingRes.ok) return existingRes;
 
   const existingJobs = existingRes.jobs;
-  const effectivePlan = shop.plan === 'pro' ? 'pro' : 'free';
+  const proActive = isProPlanActive(shop.plan, shop.planExpiresAt);
   const monthlyJobCount = countJobsInCalendarMonth(existingJobs);
-  if (effectivePlan === 'free' && monthlyJobCount >= FREE_PLAN_JOB_LIMIT) {
+  if (!proActive && monthlyJobCount >= FREE_PLAN_JOB_LIMIT) {
     return {
       ok: false,
       error: FREE_LIMIT_REACHED_MESSAGE,

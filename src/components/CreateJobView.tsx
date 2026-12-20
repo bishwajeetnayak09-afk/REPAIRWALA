@@ -60,7 +60,12 @@ export const CreateJobView: React.FC<CreateJobViewProps> = ({
     null,
   );
 
-  const planUsage = evaluateMonthlyJobLimit(shop.plan, monthlyJobCount, FREE_PLAN_JOB_LIMIT);
+  const planUsage = evaluateMonthlyJobLimit(
+    shop.plan,
+    monthlyJobCount,
+    FREE_PLAN_JOB_LIMIT,
+    shop.planExpiresAt,
+  );
   const limitReached = planUsage.limitReached;
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {

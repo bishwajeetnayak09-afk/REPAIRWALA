@@ -1,28 +1,56 @@
-import React, { useEffect } from 'react';
-import { createPortal } from 'react-dom';
-import { Check, Sparkles, X } from 'lucide-react';
-import type { PlanTier } from '../types/domain';
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, CheckCircle2, Loader2, ShieldAlert, Sparkles, X } from 'lucide-react';
+import type { AppRoute, ShopProfile } from '../types/domain';
 import {
   FREE_PLAN_JOB_LIMIT,
   PRO_FIRST_MONTH_PRICE_INR,
   PRO_PLAN_PRICE_INR,
 } from '../types/domain';
-import { evaluateMonthlyJobLimit } from '../utils/security';
+import {
+  evaluateMonthlyJobLimit,
+  formatPlanExpiryDate,
+  isProPlanActive,
+  isProPlanExpired,
+} from '../utils/security';
+import { startProUpgradeCheckout, type PaymentPhase } from '../lib/razorpayPayment';
+
+import { createPortal } from 'react-dom';
 
 interface ProPricingModalProps {
-  currentPlan?: PlanTier;
+  shop?: ShopProfile | null;
   monthlyJobCount?: number;
+  onRefreshShop?: () => Promise<ShopProfile | null>;
+  onNavigate?: (route: AppRoute) => void;
   onClose: () => void;
 }
 
+function phaseButtonLabel(phase: PaymentPhase): string {
+  if (phase === 'creating_order') return 'Order ban raha hai...';
+  if (phase === 'loading_checkout') return 'Checkout khul raha hai...';
+  if (phase === 'verifying') return 'Payment verify ho raha hai...';
+  return 'Upgrade to Pro';
+}
+
 export const ProPricingModal: React.FC<ProPricingModalProps> = ({
-  currentPlan,
+  shop,
   monthlyJobCount,
+  onRefreshShop,
+  onNavigate,
   onClose,
 }) => {
+  const [phase, setPhase] = useState<PaymentPhase>('idle');
+  const [error, setError] = useState<string | null>(null);
+  const [successExpiry, setSuccessExpiry] = useState<string | null>(null);
+  const inFlightRef = useRef(false);
+
+  const busy = phase !== 'idle';
+  const proActive = isProPlanActive(shop?.plan, shop?.planExpiresAt);
+  const proExpired = isProPlanExpired(shop?.plan, shop?.planExpiresAt);
+  const activeExpiryText = formatPlanExpiryDate(successExpiry ?? shop?.planExpiresAt);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !inFlightRef.current) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -31,9 +59,47 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
   if (typeof document === 'undefined') return null;
 
   const usage =
-    currentPlan !== undefined && monthlyJobCount !== undefined
-      ? evaluateMonthlyJobLimit(currentPlan, monthlyJobCount, FREE_PLAN_JOB_LIMIT)
+    shop !== undefined && shop !== null && monthlyJobCount !== undefined
+      ? evaluateMonthlyJobLimit(shop.plan, monthlyJobCount, FREE_PLAN_JOB_LIMIT, shop.planExpiresAt)
       : null;
+
+  const handleUpgrade = async () => {
+    if (inFlightRef.current || busy) return;
+
+    if (!shop) {
+      onClose();
+      onNavigate?.('/login');
+      return;
+    }
+
+    inFlightRef.current = true;
+    setError(null);
+    setSuccessExpiry(null);
+
+    try {
+      const result = await startProUpgradeCheckout({
+        onPhaseChange: setPhase,
+        prefillName: shop.ownerName,
+        prefillEmail: shop.email,
+        prefillPhone: shop.phone,
+      });
+
+      if (result.ok) {
+        // Refresh shop strictly from Supabase after server verification; never mutate plan locally
+        const refreshed = onRefreshShop ? await onRefreshShop() : null;
+        const confirmedExpiry = refreshed?.planExpiresAt ?? result.expiresAt ?? null;
+        setSuccessExpiry(confirmedExpiry);
+      } else {
+        setError(result.error);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unexpected error';
+      setError(`Payment error: ${msg}. Aapka account Free plan pe hai.`);
+    } finally {
+      inFlightRef.current = false;
+      setPhase('idle');
+    }
+  };
 
   return createPortal(
     <div
@@ -42,7 +108,7 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
       aria-modal="true"
       aria-labelledby="pro-modal-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !inFlightRef.current) onClose();
       }}
     >
       <div className="relative w-full max-w-3xl my-auto rounded-3xl border border-white/15 bg-[#09090f]/95 p-6 sm:p-8 shadow-2xl space-y-6">
@@ -67,18 +133,51 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
             {usage && (
               <p className="mt-1.5 font-mono text-xs sm:text-sm text-[#c8c8d4]">
                 {usage.usageLabel}
+                {proExpired && ' · Previous Pro plan expired'}
               </p>
             )}
           </div>
           <button
             type="button"
+            disabled={busy}
             onClick={onClose}
             aria-label="Close pricing modal"
-            className="inline-flex items-center justify-center min-h-[40px] min-w-[40px] rounded-xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.14] text-white transition cursor-pointer shrink-0"
+            className="inline-flex items-center justify-center min-h-[40px] min-w-[40px] rounded-xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.14] text-white transition cursor-pointer shrink-0 disabled:opacity-40"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
+
+        {/* Success Banner (ONLY after server verify_payment returns success: true) */}
+        {successExpiry !== null || (proActive && !error) ? (
+          <div
+            role="status"
+            className="relative z-10 flex items-start gap-2.5 rounded-2xl border border-emerald-500/40 bg-emerald-950/35 p-4 text-sm text-emerald-100"
+          >
+            <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <p className="font-semibold text-white">
+                {activeExpiryText ? `Pro active till ${activeExpiryText}` : 'Pro plan active hai'}
+              </p>
+              {successExpiry !== null && (
+                <p className="text-xs text-emerald-200/90 mt-1">
+                  Server ne payment verify kar diya hai. Ab unlimited jobs create kar sakte ho.
+                </p>
+              )}
+            </div>
+          </div>
+        ) : null}
+
+        {/* Error Banner */}
+        {error && (
+          <div
+            role="alert"
+            className="relative z-10 flex items-start gap-2.5 rounded-2xl border border-rose-500/40 bg-rose-950/35 p-4 text-sm text-rose-100"
+          >
+            <ShieldAlert className="h-5 w-5 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+        )}
 
         {/* Comparison Grid */}
         <div className="relative z-10 grid grid-cols-1 sm:grid-cols-2 gap-5">
@@ -113,7 +212,7 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
             </div>
 
             <div className="rounded-xl border border-white/10 bg-black/35 px-4 py-2.5 text-center text-xs font-medium text-[#b4b4c0]">
-              {usage && !usage.isPro ? 'Current Plan' : 'Included Forever'}
+              {shop && !proActive ? 'Current Plan' : 'Included Forever'}
             </div>
           </div>
 
@@ -139,8 +238,8 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
                 </span>
               </div>
               <p className="mt-1.5 text-xs text-[#c8c8d4]">
-                Phir <strong className="text-white">₹{PRO_PLAN_PRICE_INR}/month</strong> · First-time
-                Pro offer. Cancel anytime.
+                Phir <strong className="text-white">Rs {PRO_PLAN_PRICE_INR}/month</strong> - 30 days
+                validity.
               </p>
 
               <ul className="mt-5 space-y-2.5 text-sm text-[#f0f0f6]">
@@ -149,7 +248,7 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
                   'All Free features included',
                   'Full historical Khata & Bill PDFs',
                   'Multi-device Supabase cloud access',
-                  'Priority support & DPDP JSON export',
+                  'Payment history & Pro expiry tracking',
                 ].map((item) => (
                   <li key={item} className="flex items-start gap-2">
                     <Check className="h-4 w-4 text-blue-300 mt-0.5 shrink-0" aria-hidden="true" />
@@ -160,18 +259,31 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
             </div>
 
             <div className="space-y-2">
-              <button
-                type="button"
-                disabled
-                aria-disabled="true"
-                className="w-full min-h-[46px] rounded-xl bg-gradient-to-r from-violet-600/60 to-blue-600/60 border border-white/15 px-4 text-sm font-semibold text-white/90 cursor-not-allowed"
-              >
-                Payment jald aa raha hai
-              </button>
-              <p className="text-[11px] text-center text-[#a1a1b0]">
-                Online payment abhi connect nahi hua hai. Koi charge nahi katega aur plan change nahi
-                hoga.
-              </p>
+              {proActive ? (
+                <div className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-500/45 bg-emerald-950/40 px-4 text-sm font-semibold text-emerald-200">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {activeExpiryText ? `Pro active till ${activeExpiryText}` : 'Pro active'}
+                  </span>
+                </div>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleUpgrade}
+                    className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-4 text-sm font-semibold text-white transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                  >
+                    {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                    <span>
+                      {shop ? phaseButtonLabel(phase) : 'Login & Upgrade to Pro'}
+                    </span>
+                  </button>
+                  <p className="text-[11px] text-center text-[#a1a1b0] leading-relaxed">
+                    One-time payment for 30 days. No auto-debit, renew manually whenever you want.
+                  </p>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -180,8 +292,9 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
         <div className="relative z-10 flex items-center justify-end border-t border-white/10 pt-4">
           <button
             type="button"
+            disabled={busy}
             onClick={onClose}
-            className="min-h-[42px] rounded-xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-5 text-sm font-medium text-white transition cursor-pointer"
+            className="min-h-[42px] rounded-xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-5 text-sm font-medium text-white transition cursor-pointer disabled:opacity-40"
           >
             Band Karo
           </button>

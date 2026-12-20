@@ -438,26 +438,70 @@ export function countJobsInCalendarMonth(
   return count;
 }
 
+/**
+ * Authoritative Pro plan activity check:
+ * Pro is active ONLY if plan is "pro" AND plan_expires_at is a valid timestamp in the future.
+ */
+export function isProPlanActive(
+  plan: PlanTier | string | null | undefined,
+  planExpiresAt: string | null | undefined,
+  nowMs: number = Date.now(),
+): boolean {
+  if (typeof plan !== 'string' || plan.trim().toLowerCase() !== 'pro') return false;
+  if (!planExpiresAt || typeof planExpiresAt !== 'string') return false;
+  const expiryMs = Date.parse(planExpiresAt);
+  if (Number.isNaN(expiryMs)) return false;
+  return expiryMs > nowMs;
+}
+
+/** True when DB says plan is "pro" but expiry is missing or already past. */
+export function isProPlanExpired(
+  plan: PlanTier | string | null | undefined,
+  planExpiresAt: string | null | undefined,
+  nowMs: number = Date.now(),
+): boolean {
+  if (typeof plan !== 'string' || plan.trim().toLowerCase() !== 'pro') return false;
+  return !isProPlanActive(plan, planExpiresAt, nowMs);
+}
+
+/** Formats plan expiry timestamp into a clean Indian date (e.g., 19 Jan 2027). */
+export function formatPlanExpiryDate(planExpiresAt: string | null | undefined): string {
+  if (!planExpiresAt || typeof planExpiresAt !== 'string') return '';
+  const parsed = new Date(planExpiresAt);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return parsed.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
 /** Authoritative monthly free-plan quota evaluator (default free = 50 jobs/month). */
 export function evaluateMonthlyJobLimit(
   plan: PlanTier | string | null | undefined,
   monthlyJobCount: number,
   limit = FREE_PLAN_JOB_LIMIT,
+  planExpiresAt?: string | null,
+  nowMs: number = Date.now(),
 ): {
   isPro: boolean;
+  isExpiredPro: boolean;
   allowed: boolean;
   limitReached: boolean;
   remaining: number;
   usageLabel: string;
+  expiryLabel: string;
 } {
-  const normalizedPlan: PlanTier = plan === 'pro' ? 'pro' : 'free';
-  if (normalizedPlan === 'pro') {
+  const activePro = isProPlanActive(plan, planExpiresAt, nowMs);
+  if (activePro) {
     return {
       isPro: true,
+      isExpiredPro: false,
       allowed: true,
       limitReached: false,
       remaining: Number.POSITIVE_INFINITY,
       usageLabel: 'Pro plan: Unlimited',
+      expiryLabel: formatPlanExpiryDate(planExpiresAt),
     };
   }
 
@@ -465,9 +509,11 @@ export function evaluateMonthlyJobLimit(
   const limitReached = safeCount >= limit;
   return {
     isPro: false,
+    isExpiredPro: isProPlanExpired(plan, planExpiresAt, nowMs),
     allowed: !limitReached,
     limitReached,
     remaining: Math.max(0, limit - safeCount),
     usageLabel: `Free plan: ${safeCount}/${limit} jobs this month`,
+    expiryLabel: '',
   };
 }

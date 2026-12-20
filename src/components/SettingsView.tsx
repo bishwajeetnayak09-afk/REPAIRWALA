@@ -42,7 +42,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [profileMsg, setProfileMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [confirmWipe, setConfirmWipe] = useState(false);
 
-  const planUsage = evaluateMonthlyJobLimit(shop.plan, monthlyJobCount, FREE_PLAN_JOB_LIMIT);
+  const planUsage = evaluateMonthlyJobLimit(
+    shop.plan,
+    monthlyJobCount,
+    FREE_PLAN_JOB_LIMIT,
+    shop.planExpiresAt,
+  );
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -190,22 +195,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div className="rounded-2xl border border-violet-500/25 bg-violet-950/20 p-4 text-sm text-[#e4e4ee] space-y-1">
           <p className="font-semibold text-white">
-            Pro Offer: Rs {PRO_FIRST_MONTH_PRICE_INR} first month, phir Rs {PRO_PLAN_PRICE_INR}/month (50% OFF)
+            {planUsage.isPro
+              ? planUsage.expiryLabel
+                ? `Pro active till ${planUsage.expiryLabel}`
+                : 'Pro plan active'
+              : `Pro Offer: Rs ${PRO_FIRST_MONTH_PRICE_INR} first month, phir Rs ${PRO_PLAN_PRICE_INR}/month (50% OFF)`}
           </p>
           <p className="text-xs text-[#a9a9b8]">
-            Payment jald aa raha hai · Backend: {getStorageModeLabel()}. Purane job cards kabhi
-            delete ya hide nahi hote.
+            {planUsage.isExpiredPro
+              ? 'Pichhla Pro plan expire ho gaya hai — abhi Free plan active hai. '
+              : ''}
+            Backend: {getStorageModeLabel()}. Purane job cards kabhi delete ya hide nahi hote.
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-3">
-          <button
-            type="button"
-            onClick={onOpenProModal}
-            className="min-h-[44px] rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-6 text-sm font-semibold text-white transition cursor-pointer"
-          >
-            {planUsage.isPro ? 'Plans Dekho' : 'Pro lo'}
-          </button>
+        <div className="flex flex-col items-start gap-2">
+          {planUsage.isPro ? (
+            <div className="inline-flex items-center gap-2 min-h-[44px] rounded-2xl border border-emerald-500/40 bg-emerald-950/35 px-5 text-sm font-semibold text-emerald-200">
+              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+              <span>
+                {planUsage.expiryLabel ? `Pro active till ${planUsage.expiryLabel}` : 'Pro active'}
+              </span>
+            </div>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={onOpenProModal}
+                className="min-h-[44px] rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-6 text-sm font-semibold text-white transition cursor-pointer"
+              >
+                Pro lo
+              </button>
+              <p className="text-[11px] text-[#a1a1b0]">
+                One-time payment for 30 days. No auto-debit, renew manually whenever you want.
+              </p>
+            </>
+          )}
         </div>
       </TiltCard>
 

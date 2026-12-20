@@ -208,6 +208,16 @@ export default function App() {
     return { ok: true };
   };
 
+  const handleRefreshShop = useCallback(async (): Promise<ShopProfile | null> => {
+    if (!authUser) return null;
+    const shopRes = await getShopByOwnerId(authUser);
+    if (shopRes.ok && shopRes.shop) {
+      setShop(shopRes.shop);
+      return shopRes.shop;
+    }
+    return null;
+  }, [authUser]);
+
   const handleLogout = async () => {
     await logoutShop();
     setAuthUser(null);
@@ -308,12 +318,18 @@ export default function App() {
           onCreateJob={handleCreateJob}
           onUpdateJob={handleUpdateJob}
           onDeleteJob={handleDeleteJob}
+          onRefreshShop={handleRefreshShop}
           onShopUpdated={setShop}
           onJobsCleared={() => setJobs([])}
           onLogout={handleLogout}
         />
       ) : (
-        <LandingPage isAuthenticated={Boolean(authUser)} onNavigate={navigate} />
+        <LandingPage
+          isAuthenticated={Boolean(authUser)}
+          activeShop={shop}
+          onRefreshShop={handleRefreshShop}
+          onNavigate={navigate}
+        />
       )}
     </>
   );

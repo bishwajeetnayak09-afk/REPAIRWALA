@@ -8,6 +8,8 @@ import {
   evaluateMonthlyJobLimit,
   evaluateRateLimit,
   formatJobCode,
+  isProPlanActive,
+  isProPlanExpired,
   isValidEmail,
   isValidIndianPhone,
   isValidJobCode,
@@ -230,13 +232,38 @@ test('monthly job counter and free/pro plan limit evaluator work per calendar mo
   assert.equal(freeBlocked.remaining, 0);
   assert.equal(freeBlocked.usageLabel, 'Free plan: 50/50 jobs this month');
 
-  const proUnlimited = evaluateMonthlyJobLimit('pro', 120, 50);
+  const futureExpiry = new Date(ref.getTime() + 15 * 24 * 60 * 60 * 1000).toISOString();
+  const pastExpiry = new Date(ref.getTime() - 2 * 24 * 60 * 60 * 1000).toISOString();
+
+  assert.equal(isProPlanActive('pro', futureExpiry, ref.getTime()), true);
+  assert.equal(isProPlanActive('pro', pastExpiry, ref.getTime()), false);
+  assert.equal(isProPlanActive('pro', null, ref.getTime()), false);
+  assert.equal(isProPlanActive('free', futureExpiry, ref.getTime()), false);
+  assert.equal(isProPlanExpired('pro', pastExpiry, ref.getTime()), true);
+  assert.equal(isProPlanExpired('pro', null, ref.getTime()), true);
+
+  const proUnlimited = evaluateMonthlyJobLimit('pro', 120, 50, futureExpiry, ref.getTime());
+  assert.equal(proUnlimited.isPro, true);
   assert.equal(proUnlimited.allowed, true);
   assert.equal(proUnlimited.limitReached, false);
   assert.equal(proUnlimited.usageLabel, 'Pro plan: Unlimited');
+  assert.ok(proUnlimited.expiryLabel.length > 0);
+
+  // Expired Pro MUST be treated as Free everywhere
+  const proExpired = evaluateMonthlyJobLimit('pro', 50, 50, pastExpiry, ref.getTime());
+  assert.equal(proExpired.isPro, false);
+  assert.equal(proExpired.isExpiredPro, true);
+  assert.equal(proExpired.allowed, false);
+  assert.equal(proExpired.limitReached, true);
+  assert.equal(proExpired.usageLabel, 'Free plan: 50/50 jobs this month');
+
+  // Pro without plan_expires_at MUST be treated as Free
+  const proNoDate = evaluateMonthlyJobLimit('pro', 50, 50, null, ref.getTime());
+  assert.equal(proNoDate.isPro, false);
+  assert.equal(proNoDate.allowed, false);
 
   // Unknown/null defaults to free
-  const defaultFree = evaluateMonthlyJobLimit(undefined, 50, 50);
+  const defaultFree = evaluateMonthlyJobLimit(undefined, 50, 50, null, ref.getTime());
   assert.equal(defaultFree.isPro, false);
   assert.equal(defaultFree.allowed, false);
 });

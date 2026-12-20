@@ -32,6 +32,7 @@ export interface ShopProfile {
   address: string;
   role: UserRole;
   plan: PlanTier;
+  planExpiresAt: string | null;
   planValidUntil: string | null;
   dpdpConsentAt: string;
   nextJobNumber: number;

@@ -12,7 +12,7 @@ import {
   Smartphone,
   Wrench,
 } from 'lucide-react';
-import type { AppRoute, ItemCategory } from '../types/domain';
+import type { AppRoute, ItemCategory, ShopProfile } from '../types/domain';
 import {
   FREE_PLAN_JOB_LIMIT,
   ITEM_CATEGORIES,
@@ -20,6 +20,7 @@ import {
   PRO_PLAN_PRICE_INR,
 } from '../types/domain';
 import { joinWaitlist } from '../lib/repository';
+import { formatPlanExpiryDate, isProPlanActive } from '../utils/security';
 import { TiltCard } from './TiltCard';
 import { PWAInstallButton } from './PWAControls';
 import { ProPricingModal } from './ProPricingModal';
@@ -30,6 +31,8 @@ const MACRO_MOBILE_IMG = '/src/assets/images/feature_mobile_diag_1797757617849.j
 
 interface LandingPageProps {
   isAuthenticated: boolean;
+  activeShop?: ShopProfile | null;
+  onRefreshShop?: () => Promise<ShopProfile | null>;
   onNavigate: (route: AppRoute) => void;
 }
 
@@ -56,7 +59,12 @@ const FAQ_ITEMS = [
   },
 ];
 
-export const LandingPage: React.FC<LandingPageProps> = ({ isAuthenticated, onNavigate }) => {
+export const LandingPage: React.FC<LandingPageProps> = ({
+  isAuthenticated,
+  activeShop,
+  onRefreshShop,
+  onNavigate,
+}) => {
   const [heroTilt, setHeroTilt] = useState({ x: 0, y: 0 });
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [waitlistEmail, setWaitlistEmail] = useState('');
@@ -64,6 +72,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({ isAuthenticated, onNav
   const [waitlistMsg, setWaitlistMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [submittingWaitlist, setSubmittingWaitlist] = useState(false);
   const [showProModal, setShowProModal] = useState(false);
+  const proActive = isProPlanActive(activeShop?.plan, activeShop?.planExpiresAt);
+  const proExpiryText = formatPlanExpiryDate(activeShop?.planExpiresAt);
 
   const handleHeroMove = (e: React.MouseEvent<HTMLElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -480,13 +490,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({ isAuthenticated, onNav
                 </ul>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setShowProModal(true)}
-                className="mt-8 w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 text-sm font-semibold text-white transition cursor-pointer"
-              >
-                Pro lo
-              </button>
+              {proActive ? (
+                <div className="mt-8 w-full min-h-[48px] inline-flex items-center justify-center rounded-2xl border border-emerald-500/45 bg-emerald-950/35 px-4 text-sm font-semibold text-emerald-200">
+                  {proExpiryText ? `Pro active till ${proExpiryText}` : 'Pro active'}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowProModal(true)}
+                  className="mt-8 w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 text-sm font-semibold text-white transition cursor-pointer"
+                >
+                  Pro lo
+                </button>
+              )}
             </TiltCard>
           </div>
         </section>
@@ -707,7 +723,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({ isAuthenticated, onNav
         </div>
       </footer>
 
-      {showProModal && <ProPricingModal onClose={() => setShowProModal(false)} />}
+      {showProModal && (
+        <ProPricingModal
+          shop={activeShop}
+          onRefreshShop={onRefreshShop}
+          onNavigate={onNavigate}
+          onClose={() => setShowProModal(false)}
+        />
+      )}
     </div>
   );
 };
