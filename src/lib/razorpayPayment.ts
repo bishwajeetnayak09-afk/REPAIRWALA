@@ -1,8 +1,15 @@
 import { getSupabaseClient, SUPABASE_ENV_MISSING_MESSAGE } from './supabase';
+import type { PlanTier } from '../types/domain';
 
 // Exact Edge Function name required by the server deployment (no extra spaces)
 const PAYMENT_FN = "razorpay" + "-payment";
 const CHECKOUT_SCRIPT_SRC = "https://checkout.razorpay.com/v1/checkout.js";
+const ORDER_TIMEOUT_MS = 20_000;
+const VERIFY_TIMEOUT_MS = 20_000;
+const REFETCH_TIMEOUT_MS = 8_000;
+
+export const VERIFY_TIMEOUT_MESSAGE =
+  'Payment ho gaya ho toh page refresh karke check karein, dobara payment mat karein';
 
 export type PaymentPhase = 'idle' | 'creating_order' | 'loading_checkout' | 'verifying';
 
@@ -26,6 +33,53 @@ interface VerifyPaymentResponse {
 }
 
 let scriptLoadPromise: Promise<void> | null = null;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, timeoutMessage: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error(timeoutMessage));
+    }, ms);
+
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
+/**
+ * Fetches strictly (plan, plan_expires_at) from public.shops with a timeout
+ * so the UI updates immediately after verify_payment without requiring a page refresh.
+ */
+export async function refetchShopPlanStatus(
+  shopId: string,
+): Promise<{ plan: PlanTier; planExpiresAt: string | null } | null> {
+  const supabase = getSupabaseClient();
+  if (!supabase || !shopId) return null;
+
+  try {
+    const { data, error } = await withTimeout(
+      Promise.resolve(
+        supabase.from('shops').select('plan, plan_expires_at').eq('id', shopId).maybeSingle(),
+      ),
+      REFETCH_TIMEOUT_MS,
+      'Plan refetch timeout',
+    );
+    if (error || !data) return null;
+    const plan: PlanTier =
+      typeof data.plan === 'string' && data.plan.trim().toLowerCase() === 'pro' ? 'pro' : 'free';
+    const planExpiresAt = typeof data.plan_expires_at === 'string' ? data.plan_expires_at : null;
+    return { plan, planExpiresAt };
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Loads the Razorpay checkout script strictly once per page lifetime.
@@ -61,7 +115,9 @@ export function loadRazorpayCheckoutScript(): Promise<void> {
     const handleError = () => {
       scriptLoadPromise = null;
       existing?.remove();
-      reject(new Error('Payment checkout script load nahi ho payi. Internet check karke dobara try karein.'));
+      reject(
+        new Error('Payment checkout script load nahi ho payi. Internet check karke dobara try karein.'),
+      );
     };
 
     if (existing) {
@@ -85,7 +141,7 @@ export function loadRazorpayCheckoutScript(): Promise<void> {
  * Runs the server-verified Pro upgrade flow:
  * 1. Calls Edge Function `create_order` (server decides amount & returns public key_id).
  * 2. Loads checkout script once and opens checkout modal.
- * 3. On payment handler callback, calls Edge Function `verify_payment`.
+ * 3. On payment handler callback, calls Edge Function `verify_payment` with a 20s timeout.
  * 4. Returns ok: true ONLY when verifyData.success === true.
  * Never sets shop.plan = 'pro' in frontend code.
  */
@@ -104,9 +160,13 @@ export async function startProUpgradeCheckout(params: {
 
   let orderData: CreateOrderResponse | null = null;
   try {
-    const { data, error } = await supabase.functions.invoke<CreateOrderResponse>(PAYMENT_FN, {
-      body: { action: 'create_order' },
-    });
+    const { data, error } = await withTimeout(
+      supabase.functions.invoke<CreateOrderResponse>(PAYMENT_FN, {
+        body: { action: 'create_order' },
+      }),
+      ORDER_TIMEOUT_MS,
+      'Order request timeout ho gaya. Dobara try karein.',
+    );
 
     if (error) {
       return {
@@ -157,6 +217,8 @@ export async function startProUpgradeCheckout(params: {
 
   return new Promise<ProCheckoutResult>((resolve) => {
     let settled = false;
+    let handlerStarted = false;
+
     const settle = (result: ProCheckoutResult) => {
       if (settled) return;
       settled = true;
@@ -179,6 +241,8 @@ export async function startProUpgradeCheckout(params: {
         theme: { color: '#7c3aed' },
         modal: {
           ondismiss: () => {
+            // Ignore dismiss if checkout already fired the payment success handler
+            if (handlerStarted) return;
             settle({
               ok: false,
               cancelled: true,
@@ -187,34 +251,26 @@ export async function startProUpgradeCheckout(params: {
           },
         },
         handler: async (response) => {
+          handlerStarted = true;
           params.onPhaseChange('verifying');
           try {
-            const { data: verifyData, error: verifyError } =
-              await supabase.functions.invoke<VerifyPaymentResponse>(PAYMENT_FN, {
+            const { data: verifyData, error: verifyError } = await withTimeout(
+              supabase.functions.invoke<VerifyPaymentResponse>(PAYMENT_FN, {
                 body: {
                   action: 'verify_payment',
                   order_id: response['razorpay_order_id'],
                   payment_id: response['razorpay_payment_id'],
                   signature: response['razorpay_signature'],
                 },
-              });
+              }),
+              VERIFY_TIMEOUT_MS,
+              VERIFY_TIMEOUT_MESSAGE,
+            );
 
-            if (verifyError) {
+            if (verifyError || !verifyData || verifyData.success !== true) {
               settle({
                 ok: false,
-                error:
-                  verifyError.message ||
-                  'Payment verification server error. Account Free plan pe hai.',
-              });
-              return;
-            }
-
-            if (!verifyData || verifyData.success !== true) {
-              settle({
-                ok: false,
-                error:
-                  verifyData?.error ||
-                  'Payment verify nahi ho paya. Aapka account Free plan pe hai.',
+                error: VERIFY_TIMEOUT_MESSAGE,
               });
               return;
             }
@@ -224,17 +280,17 @@ export async function startProUpgradeCheckout(params: {
               ok: true,
               expiresAt: typeof rawExpiry === 'string' ? rawExpiry : null,
             });
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : 'Network error';
+          } catch {
             settle({
               ok: false,
-              error: `Verification network error: ${msg}. Account Free plan pe hai.`,
+              error: VERIFY_TIMEOUT_MESSAGE,
             });
           }
         },
       });
 
       rzp.on('payment.failed', (failRes) => {
+        if (handlerStarted) return;
         const desc = failRes?.error?.description || 'Payment fail ho gaya.';
         settle({
           ok: false,

@@ -16,6 +16,7 @@ import type {
   CreateJobInput,
   JobCard,
   JobStatus,
+  PlanTier,
   ShopProfile,
 } from '../types/domain';
 import { FREE_PLAN_JOB_LIMIT, JOB_STATUS_ORDER } from '../types/domain';
@@ -46,6 +47,7 @@ interface DashboardShellProps {
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
   onDeleteJob: (jobId: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   onRefreshShop: () => Promise<ShopProfile | null>;
+  onPlanSynced: (plan: PlanTier, planExpiresAt: string | null) => void;
   onShopUpdated: (shop: ShopProfile) => void;
   onJobsCleared: () => void;
   onLogout: () => void;
@@ -62,6 +64,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   onUpdateJob,
   onDeleteJob,
   onRefreshShop,
+  onPlanSynced,
   onShopUpdated,
   onJobsCleared,
   onLogout,
@@ -670,6 +673,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
           shop={shop}
           monthlyJobCount={monthlyJobCount}
           onRefreshShop={onRefreshShop}
+          onPlanSynced={onPlanSynced}
           onNavigate={onNavigate}
           onClose={() => setShowProModal(false)}
         />

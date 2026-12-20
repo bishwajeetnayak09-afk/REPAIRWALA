@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, CheckCircle2, Loader2, ShieldAlert, Sparkles, X } from 'lucide-react';
-import type { AppRoute, ShopProfile } from '../types/domain';
+import type { AppRoute, PlanTier, ShopProfile } from '../types/domain';
 import {
   FREE_PLAN_JOB_LIMIT,
   PRO_FIRST_MONTH_PRICE_INR,
@@ -12,14 +13,17 @@ import {
   isProPlanActive,
   isProPlanExpired,
 } from '../utils/security';
-import { startProUpgradeCheckout, type PaymentPhase } from '../lib/razorpayPayment';
-
-import { createPortal } from 'react-dom';
+import {
+  refetchShopPlanStatus,
+  startProUpgradeCheckout,
+  type PaymentPhase,
+} from '../lib/razorpayPayment';
 
 interface ProPricingModalProps {
   shop?: ShopProfile | null;
   monthlyJobCount?: number;
   onRefreshShop?: () => Promise<ShopProfile | null>;
+  onPlanSynced?: (plan: PlanTier, planExpiresAt: string | null) => void;
   onNavigate?: (route: AppRoute) => void;
   onClose: () => void;
 }
@@ -35,17 +39,19 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
   shop,
   monthlyJobCount,
   onRefreshShop,
+  onPlanSynced,
   onNavigate,
   onClose,
 }) => {
   const [phase, setPhase] = useState<PaymentPhase>('idle');
   const [error, setError] = useState<string | null>(null);
+  const [verifiedSuccess, setVerifiedSuccess] = useState(false);
   const [successExpiry, setSuccessExpiry] = useState<string | null>(null);
   const inFlightRef = useRef(false);
 
   const busy = phase !== 'idle';
-  const proActive = isProPlanActive(shop?.plan, shop?.planExpiresAt);
-  const proExpired = isProPlanExpired(shop?.plan, shop?.planExpiresAt);
+  const proActive = isProPlanActive(shop?.plan, shop?.planExpiresAt) || verifiedSuccess;
+  const proExpired = !verifiedSuccess && isProPlanExpired(shop?.plan, shop?.planExpiresAt);
   const activeExpiryText = formatPlanExpiryDate(successExpiry ?? shop?.planExpiresAt);
 
   useEffect(() => {
@@ -74,6 +80,7 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
 
     inFlightRef.current = true;
     setError(null);
+    setVerifiedSuccess(false);
     setSuccessExpiry(null);
 
     try {
@@ -85,16 +92,23 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
       });
 
       if (result.ok) {
-        // Refresh shop strictly from Supabase after server verification; never mutate plan locally
-        const refreshed = onRefreshShop ? await onRefreshShop() : null;
-        const confirmedExpiry = refreshed?.planExpiresAt ?? result.expiresAt ?? null;
+        // Refetch strictly (plan, plan_expires_at) from Supabase and sync UI state immediately
+        const freshPlan = await refetchShopPlanStatus(shop.id);
+        if (freshPlan && onPlanSynced) {
+          onPlanSynced(freshPlan.plan, freshPlan.planExpiresAt);
+        } else if (onRefreshShop) {
+          // Non-blocking fallback refresh; never holds the spinner if slow
+          void onRefreshShop();
+        }
+        const confirmedExpiry = freshPlan?.planExpiresAt ?? result.expiresAt ?? null;
+        setError(null);
         setSuccessExpiry(confirmedExpiry);
+        setVerifiedSuccess(true);
       } else {
         setError(result.error);
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unexpected error';
-      setError(`Payment error: ${msg}. Aapka account Free plan pe hai.`);
+    } catch {
+      setError('Payment ho gaya ho toh page refresh karke check karein, dobara payment mat karein');
     } finally {
       inFlightRef.current = false;
       setPhase('idle');
@@ -149,7 +163,7 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
         </div>
 
         {/* Success Banner (ONLY after server verify_payment returns success: true) */}
-        {successExpiry !== null || (proActive && !error) ? (
+        {verifiedSuccess || (proActive && !error) ? (
           <div
             role="status"
             className="relative z-10 flex items-start gap-2.5 rounded-2xl border border-emerald-500/40 bg-emerald-950/35 p-4 text-sm text-emerald-100"
@@ -157,11 +171,17 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
             <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
             <div>
               <p className="font-semibold text-white">
-                {activeExpiryText ? `Pro active till ${activeExpiryText}` : 'Pro plan active hai'}
+                {verifiedSuccess
+                  ? activeExpiryText
+                    ? `Pro active ho gaya · Valid till ${activeExpiryText}`
+                    : 'Pro active ho gaya'
+                  : activeExpiryText
+                  ? `Pro active till ${activeExpiryText}`
+                  : 'Pro plan active hai'}
               </p>
-              {successExpiry !== null && (
+              {verifiedSuccess && (
                 <p className="text-xs text-emerald-200/90 mt-1">
-                  Server ne payment verify kar diya hai. Ab unlimited jobs create kar sakte ho.
+                  Ab unlimited jobs create kar sakte ho.
                 </p>
               )}
             </div>
@@ -248,7 +268,7 @@ export const ProPricingModal: React.FC<ProPricingModalProps> = ({
                   'All Free features included',
                   'Full historical Khata & Bill PDFs',
                   'Multi-device Supabase cloud access',
-                  'Payment history & Pro expiry tracking',
+                  'Pro plan expiry shown in dashboard',
                 ].map((item) => (
                   <li key={item} className="flex items-start gap-2">
                     <Check className="h-4 w-4 text-blue-300 mt-0.5 shrink-0" aria-hidden="true" />

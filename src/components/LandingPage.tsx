@@ -12,7 +12,7 @@ import {
   Smartphone,
   Wrench,
 } from 'lucide-react';
-import type { AppRoute, ItemCategory, ShopProfile } from '../types/domain';
+import type { AppRoute, ItemCategory, PlanTier, ShopProfile } from '../types/domain';
 import {
   FREE_PLAN_JOB_LIMIT,
   ITEM_CATEGORIES,
@@ -24,6 +24,7 @@ import { formatPlanExpiryDate, isProPlanActive } from '../utils/security';
 import { TiltCard } from './TiltCard';
 import { PWAInstallButton } from './PWAControls';
 import { ProPricingModal } from './ProPricingModal';
+import { Hero3DShowcase } from './Hero3DShowcase';
 
 const HERO_MOTOR_IMG = '/src/assets/images/hero_electric_motor_1797757616926.jpg';
 const MACRO_MOTOR_IMG = '/src/assets/images/feature_workshop_motor_1797757617133.jpg';
@@ -33,6 +34,7 @@ interface LandingPageProps {
   isAuthenticated: boolean;
   activeShop?: ShopProfile | null;
   onRefreshShop?: () => Promise<ShopProfile | null>;
+  onPlanSynced?: (plan: PlanTier, planExpiresAt: string | null) => void;
   onNavigate: (route: AppRoute) => void;
 }
 
@@ -63,6 +65,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   isAuthenticated,
   activeShop,
   onRefreshShop,
+  onPlanSynced,
   onNavigate,
 }) => {
   const [heroTilt, setHeroTilt] = useState({ x: 0, y: 0 });
@@ -179,22 +182,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               REPAIRWALA
             </h1>
 
-            {/* Central Floating 3D Motor overlapping the huge display typography */}
-            <div
-              className="pointer-events-none -mt-12 sm:-mt-28 lg:-mt-36 xl:-mt-44 relative w-[18rem] h-[18rem] sm:w-[27rem] sm:h-[27rem] lg:w-[32rem] lg:h-[32rem] transition-transform duration-300 ease-out"
-              style={{
-                transform: `perspective(1200px) translate3d(${heroTilt.x}px, ${heroTilt.y}px, 30px) rotateY(${heroTilt.x * 0.45}deg) rotateX(${-heroTilt.y * 0.35}deg)`,
-              }}
-            >
-              <div className="rw-float h-full w-full relative">
-                <img
-                  src={HERO_MOTOR_IMG}
-                  alt="3D cutaway industrial electric motor with copper windings and purple-blue studio rim light"
-                  referrerPolicy="no-referrer"
-                  className="h-full w-full object-contain mix-blend-lighten rw-motor-mask"
-                />
-              </div>
-            </div>
+            {/* Rotating 3D Repair Category Showcase + Category Chips */}
+            <Hero3DShowcase heroTilt={heroTilt} fallbackImg={HERO_MOTOR_IMG} />
           </div>
 
           {/* Bottom Split: Paragraph Bottom-Left, Stats Bottom-Right */}
@@ -477,10 +466,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <ul className="mt-7 space-y-3 text-sm text-[#e4e4ee]">
                   {[
                     'Unlimited job cards every month & full khata',
-                    'Supabase Postgres cloud sync + private photo storage',
-                    'Razorpay / Dodo verified webhook subscription',
+                    'Supabase Postgres cloud sync',
+                    'Secure Razorpay payment - 30 days Pro, no auto-debit',
                     'Multi-device access (Owner mobile + Counter PC)',
-                    'Priority support & DPDP JSON data export',
+                    'Pro plan expiry shown in dashboard',
                   ].map((item) => (
                     <li key={item} className="flex items-start gap-2.5">
                       <Check className="h-4 w-4 text-blue-300 mt-0.5 shrink-0" aria-hidden="true" />
@@ -727,6 +716,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <ProPricingModal
           shop={activeShop}
           onRefreshShop={onRefreshShop}
+          onPlanSynced={onPlanSynced}
           onNavigate={onNavigate}
           onClose={() => setShowProModal(false)}
         />

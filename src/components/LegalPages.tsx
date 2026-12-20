@@ -102,7 +102,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
               <section>
                 <h2 className="text-lg font-semibold text-white mb-2">3. Plans &amp; Fair Usage</h2>
                 <p>
-                  Free plan me 50 jobs per month included hain. Pro plan (₹49 first month, phir ₹99/month) unlimited job cards aur cloud sync unlock karta hai. Subscription sirf verified payment gateway webhook (Razorpay / Dodo Payments) ke baad active hoti hai.
+                  Free plan me 50 jobs per month included hain. Pro plan (₹49 first month, phir ₹99/month) unlimited job cards aur cloud sync unlock karta hai. Pro ek one-time Razorpay payment hai (30 days validity, no auto-debit, manual renewal).
                 </p>
               </section>
               <section>
@@ -117,15 +117,15 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
           {page === 'refund' && (
             <div className="space-y-6 text-sm sm:text-base text-[#c8c8d4] leading-relaxed">
               <section>
-                <h2 className="text-lg font-semibold text-white mb-2">1. Monthly Subscription Cancellation</h2>
+                <h2 className="text-lg font-semibold text-white mb-2">1. One-Time 30-Day Payment</h2>
                 <p>
-                  Aap apna RepairWala Pro plan (₹49 first month, phir ₹99/month) kabhi bhi cancel kar sakte hain. Cancel karne par current billing cycle ke end tak Pro features active rahenge aur agle mahine auto-charge nahi hoga.
+                  RepairWala Pro plan (₹49 first month, phir ₹99/month) ek one-time payment hai 30 days validity ke liye. Koi auto-debit nahi hota — 30 din baad aap manually renew kar sakte hain.
                 </p>
               </section>
               <section>
                 <h2 className="text-lg font-semibold text-white mb-2">2. Duplicate Charge &amp; Refund Policy</h2>
                 <p>
-                  Agar technical error se duplicate payment debit ho jaye (hamara webhook idempotency check double charge rokta hai), to verified transaction 5–7 business days me original payment method pe refund kar diya jayega.
+                  Agar technical error se duplicate payment debit ho jaye (server verification duplicate activation rokta hai), to verified transaction 5–7 business days me original payment method pe refund kar diya jayega.
                 </p>
               </section>
               <section>

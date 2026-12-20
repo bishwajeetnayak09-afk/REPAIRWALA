@@ -5,6 +5,7 @@ import type {
   CreateJobInput,
   JobCard,
   JobStatus,
+  PlanTier,
   ShopProfile,
 } from './types/domain';
 import {
@@ -218,6 +219,12 @@ export default function App() {
     return null;
   }, [authUser]);
 
+  const handlePlanSynced = useCallback((plan: PlanTier, planExpiresAt: string | null) => {
+    setShop((prev) =>
+      prev ? { ...prev, plan, planExpiresAt, planValidUntil: planExpiresAt } : prev,
+    );
+  }, []);
+
   const handleLogout = async () => {
     await logoutShop();
     setAuthUser(null);
@@ -319,6 +326,7 @@ export default function App() {
           onUpdateJob={handleUpdateJob}
           onDeleteJob={handleDeleteJob}
           onRefreshShop={handleRefreshShop}
+          onPlanSynced={handlePlanSynced}
           onShopUpdated={setShop}
           onJobsCleared={() => setJobs([])}
           onLogout={handleLogout}
@@ -328,6 +336,7 @@ export default function App() {
           isAuthenticated={Boolean(authUser)}
           activeShop={shop}
           onRefreshShop={handleRefreshShop}
+          onPlanSynced={handlePlanSynced}
           onNavigate={navigate}
         />
       )}
