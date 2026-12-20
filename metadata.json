@@ -1,0 +1,6 @@
+{
+  "name": "RepairWala",
+  "description": "Smart SaaS job card, WhatsApp status updates, live customer tracking, and khata ledger built for Indian motor binding, mobile repair, bike garage, and AC workshops.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

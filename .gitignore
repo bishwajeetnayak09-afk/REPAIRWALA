@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+build/
+coverage/
+*.key
+*.pem
+*.log
+.DS_Store
+.playwright-cli/

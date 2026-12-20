@@ -1,0 +1,144 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Archivo", "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  --rw-bg: #050507;
+  --rw-surface: rgba(255, 255, 255, 0.035);
+  --rw-surface-hover: rgba(255, 255, 255, 0.06);
+  --rw-border: rgba(255, 255, 255, 0.09);
+  --rw-border-strong: rgba(255, 255, 255, 0.16);
+  --rw-text: #f5f5f7;
+  --rw-muted: #9b9ba8;
+  --rw-purple: #7c3aed;
+  --rw-blue: #3b82f6;
+}
+
+html {
+  background-color: var(--rw-bg);
+  color: var(--rw-text);
+  font-family: var(--font-sans);
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background-color: var(--rw-bg);
+  overflow-x: hidden;
+}
+
+/* Tactile fine luxury film grain overlay */
+.rw-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 240 240' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.22'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 200px 200px;
+}
+
+/* Glassmorphism dark luxury card */
+.rw-glass {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0.018) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+}
+
+.rw-glass-interactive {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0.018) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  transition:
+    transform 260ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.rw-glass-interactive:hover {
+  border-color: rgba(139, 92, 246, 0.32);
+  box-shadow: 0 24px 60px -24px rgba(109, 40, 217, 0.32);
+}
+
+/* Seamless pitch-black motor feathering mask */
+.rw-motor-mask {
+  mask-image: radial-gradient(ellipse 68% 68% at 50% 50%, #000 46%, transparent 72%);
+  -webkit-mask-image: radial-gradient(ellipse 68% 68% at 50% 50%, #000 46%, transparent 72%);
+}
+
+/* Subtle ambient float (compositor-only) */
+@keyframes rwFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-1deg);
+  }
+  50% {
+    transform: translate3d(0, -14px, 0) rotate(1deg);
+  }
+}
+
+.rw-float {
+  animation: rwFloat 7s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rw-float {
+    animation: none;
+  }
+}
+
+/* Safe area padding helper for mobile bottom nav */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+/* Clean print stylesheet: ONLY the printable bill sheet prints in pure white & black */
+@media print {
+  @page {
+    margin: 12mm;
+  }
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  body.rw-bill-modal-open > #root {
+    display: none !important;
+  }
+  #rw-bill-portal {
+    position: static !important;
+    display: block !important;
+    background: #ffffff !important;
+    backdrop-filter: none !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+  #rw-bill-portal > div {
+    max-width: 100% !important;
+    width: 100% !important;
+    margin: 0 !important;
+  }
+  .rw-printable-bill-sheet {
+    background: #ffffff !important;
+    color: #000000 !important;
+    border: 1px solid #000000 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    margin: 0 !important;
+  }
+}

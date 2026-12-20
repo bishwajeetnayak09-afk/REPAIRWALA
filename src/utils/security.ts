@@ -1,0 +1,418 @@
+import type {
+  CreateJobInput,
+  ItemCategory,
+  JobCard,
+  JobStatus,
+  RateLimitState,
+} from '../types/domain';
+import { ITEM_CATEGORIES, JOB_STATUS_ORDER } from '../types/domain';
+
+const MAX_MONETARY_AMOUNT = 1_000_000;
+export const MAX_LOGIN_ATTEMPTS = 5;
+export const RATE_LIMIT_LOCKOUT_MS = 5 * 60 * 1000; // 5 minutes
+export const MAX_UPLOAD_BYTES = 3 * 1024 * 1024; // 3 MB
+
+const BLOCKED_EXTENSIONS = [
+  '.php',
+  '.phtml',
+  '.js',
+  '.mjs',
+  '.cjs',
+  '.ts',
+  '.tsx',
+  '.html',
+  '.htm',
+  '.svg',
+  '.xml',
+  '.sh',
+  '.exe',
+  '.bat',
+  '.cmd',
+  '.py',
+];
+
+const ALLOWED_IMAGE_MIME_TO_EXT: Record<string, string> = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+};
+
+/** Strips ASCII control characters, angle brackets used in HTML injection, trims & bounds length */
+export function sanitizeText(value: unknown, maxLength = 200): string {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .replace(/[<>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLength);
+}
+
+/** Normalizes and extracts strictly digits from phone input */
+export function normalizePhone(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) {
+    return digits.slice(2);
+  }
+  return digits;
+}
+
+/** Validates a 10-digit Indian mobile number (starts with 6-9) */
+export function isValidIndianPhone(raw: string): boolean {
+  const normalized = normalizePhone(raw);
+  return /^[6-9]\d{9}$/.test(normalized);
+}
+
+export function isValidEmail(raw: string): boolean {
+  const cleaned = raw.trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleaned) && cleaned.length <= 120;
+}
+
+export function isValidJobCode(raw: string): boolean {
+  return /^JOB-\d{4,}$/i.test(raw.trim());
+}
+
+export function formatJobCode(sequenceNumber: number): string {
+  const safeNum = Math.max(1001, Math.floor(sequenceNumber));
+  return `JOB-${safeNum}`;
+}
+
+export function roundMoney(amount: number): number {
+  if (!Number.isFinite(amount)) return 0;
+  return Math.round(amount * 100) / 100;
+}
+
+/**
+ * Authoritative billing recalculation.
+ * NEVER trust a balance sent from UI or API payload — always recompute from source fields.
+ */
+export function calculateJobBilling(
+  estimatedCost: number,
+  advancePaid: number,
+  finalCost: number | null,
+): {
+  totalCost: number;
+  advancePaid: number;
+  balanceAmount: number;
+  overpaidAmount: number;
+} {
+  const safeEst = Number.isFinite(estimatedCost) && estimatedCost >= 0 ? roundMoney(estimatedCost) : 0;
+  const safeAdv = Number.isFinite(advancePaid) && advancePaid >= 0 ? roundMoney(advancePaid) : 0;
+  const safeFinal =
+    finalCost !== null && Number.isFinite(finalCost) && finalCost >= 0
+      ? roundMoney(finalCost)
+      : null;
+
+  const totalCost = safeFinal !== null ? safeFinal : safeEst;
+  const diff = roundMoney(totalCost - safeAdv);
+
+  return {
+    totalCost,
+    advancePaid: safeAdv,
+    balanceAmount: diff > 0 ? diff : 0,
+    overpaidAmount: diff < 0 ? Math.abs(diff) : 0,
+  };
+}
+
+export function validateMoneyAmount(
+  raw: unknown,
+  label: string,
+): { ok: true; value: number } | { ok: false; error: string } {
+  const num = typeof raw === 'number' ? raw : Number(String(raw ?? '').trim());
+  if (!Number.isFinite(num)) {
+    return { ok: false, error: `${label} ek sahi number hona chahiye.` };
+  }
+  if (num < 0) {
+    return { ok: false, error: `${label} negative nahi ho sakta.` };
+  }
+  if (num > MAX_MONETARY_AMOUNT) {
+    return { ok: false, error: `${label} Rs 10,00,000 se zyada nahi ho sakta.` };
+  }
+  return { ok: true, value: roundMoney(num) };
+}
+
+export function validateCreateJobInput(
+  input: CreateJobInput,
+): { ok: true; sanitized: CreateJobInput } | { ok: false; error: string } {
+  const customerName = sanitizeText(input.customerName, 80);
+  if (customerName.length < 2) {
+    return { ok: false, error: 'Customer ka naam kam se kam 2 akshar ka hona chahiye.' };
+  }
+
+  const customerPhone = normalizePhone(input.customerPhone);
+  if (!isValidIndianPhone(customerPhone)) {
+    return { ok: false, error: 'Sahi 10-digit Indian mobile number daalo (6-9 se shuru).' };
+  }
+
+  if (!ITEM_CATEGORIES.includes(input.itemType)) {
+    return { ok: false, error: 'Sahi item category chuno (Motor, Mobile, Bike, AC, Other).' };
+  }
+
+  const itemModel = sanitizeText(input.itemModel ?? '', 80);
+  const problem = sanitizeText(input.problem, 500);
+  if (problem.length < 3) {
+    return { ok: false, error: 'Problem description kam se kam 3 akshar ka hona chahiye.' };
+  }
+
+  const estCheck = validateMoneyAmount(input.estimatedCost, 'Estimated cost');
+  if (!estCheck.ok) return estCheck;
+
+  const advCheck = validateMoneyAmount(input.advancePaid, 'Advance amount');
+  if (!advCheck.ok) return advCheck;
+
+  if (!input.deliveryDate || !/^\d{4}-\d{2}-\d{2}$/.test(input.deliveryDate)) {
+    return { ok: false, error: 'Delivery date select karo.' };
+  }
+
+  if (input.dpdpConsent !== true) {
+    return {
+      ok: false,
+      error: 'DPDP consent checkbox tick karna zaroori hai (customer permission).',
+    };
+  }
+
+  const notes = sanitizeText(input.notes ?? '', 400);
+
+  return {
+    ok: true,
+    sanitized: {
+      customerName,
+      customerPhone,
+      itemType: input.itemType,
+      itemModel,
+      problem,
+      photoDataUrl:
+        input.photoDataUrl && /^data:image\/(jpeg|png|webp);base64,/i.test(input.photoDataUrl)
+          ? input.photoDataUrl
+          : null,
+      photoFilename: input.photoFilename ? sanitizeText(input.photoFilename, 80) : null,
+      estimatedCost: estCheck.value,
+      advancePaid: advCheck.value,
+      deliveryDate: input.deliveryDate,
+      dpdpConsent: true,
+      notes,
+    },
+  };
+}
+
+/** Validates allowed image extension, MIME type, rejects dangerous/double extensions, and checks size */
+export function validateUploadMetadata(file: {
+  name: string;
+  type: string;
+  size: number;
+}): { ok: true; safeFilename: string; ext: string } | { ok: false; error: string } {
+  const lowerName = file.name.trim().toLowerCase();
+
+  // Reject any dangerous extension anywhere in filename (blocks shell.php.jpg, x.svg.png)
+  const parts = lowerName.split('.');
+  if (parts.length < 2) {
+    return { ok: false, error: 'Sirf .jpg, .png, ya .webp photo upload kar sakte hain.' };
+  }
+  for (const part of parts.slice(1)) {
+    if (BLOCKED_EXTENSIONS.includes(`.${part}`)) {
+      return {
+        ok: false,
+        error: 'Security check: Ye file type (.php/.js/.html/.svg etc.) allowed nahi hai.',
+      };
+    }
+  }
+
+  const rawExt = `.${parts[parts.length - 1]}`;
+  const validExts = ['.jpg', '.jpeg', '.png', '.webp'];
+  if (!validExts.includes(rawExt)) {
+    return { ok: false, error: 'Sirf JPG, PNG, ya WEBP photo hi allow hai.' };
+  }
+
+  const canonicalExt = ALLOWED_IMAGE_MIME_TO_EXT[file.type];
+  if (!canonicalExt) {
+    return { ok: false, error: 'Invalid image MIME type. Sirf JPG, PNG, ya WEBP upload karo.' };
+  }
+
+  if (file.size <= 0 || file.size > MAX_UPLOAD_BYTES) {
+    return { ok: false, error: 'Photo size 3 MB se chhota hona chahiye.' };
+  }
+
+  const randomToken =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+
+  return {
+    ok: true,
+    safeFilename: `job-${randomToken}${canonicalExt}`,
+    ext: canonicalExt,
+  };
+}
+
+/** Verifies real image file header magic bytes so renamed scripts cannot masquerade as images */
+export function verifyImageMagicBytes(bytes: Uint8Array, mimeType: string): boolean {
+  if (bytes.length < 12) return false;
+  if (mimeType === 'image/jpeg') {
+    return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  }
+  if (mimeType === 'image/png') {
+    return (
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a
+    );
+  }
+  if (mimeType === 'image/webp') {
+    const riff =
+      bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46;
+    const webp =
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50;
+    return riff && webp;
+  }
+  return false;
+}
+
+/** Pure sliding rate-limiter state machine (5 failed attempts -> 5-minute lockout) */
+export function evaluateRateLimit(
+  state: RateLimitState,
+  nowMs: number,
+): { allowed: boolean; remainingLockMs: number; attemptsLeft: number } {
+  if (state.lockedUntil && state.lockedUntil > nowMs) {
+    return {
+      allowed: false,
+      remainingLockMs: state.lockedUntil - nowMs,
+      attemptsLeft: 0,
+    };
+  }
+  if (state.lockedUntil && state.lockedUntil <= nowMs) {
+    return {
+      allowed: true,
+      remainingLockMs: 0,
+      attemptsLeft: MAX_LOGIN_ATTEMPTS,
+    };
+  }
+  return {
+    allowed: true,
+    remainingLockMs: 0,
+    attemptsLeft: Math.max(0, MAX_LOGIN_ATTEMPTS - state.attempts),
+  };
+}
+
+export function recordFailedAttempt(state: RateLimitState, nowMs: number): RateLimitState {
+  const activeBase = state.lockedUntil && state.lockedUntil <= nowMs ? 0 : state.attempts;
+  const nextAttempts = activeBase + 1;
+  if (nextAttempts >= MAX_LOGIN_ATTEMPTS) {
+    return {
+      attempts: nextAttempts,
+      lockedUntil: nowMs + RATE_LIMIT_LOCKOUT_MS,
+    };
+  }
+  return {
+    attempts: nextAttempts,
+    lockedUntil: null,
+  };
+}
+
+export function formatINR(amount: number): string {
+  const safe = Number.isFinite(amount) ? roundMoney(amount) : 0;
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: safe % 1 === 0 ? 0 : 2,
+  }).format(safe);
+}
+
+export function getStatusProgressIndex(status: JobStatus): number {
+  const idx = JOB_STATUS_ORDER.indexOf(status);
+  return idx >= 0 ? idx : 0;
+}
+
+/** Builds a safe wa.me link with sanitized Hinglish status message */
+export function buildWhatsAppUrl(job: JobCard, shopName: string, mode: 'status' | 'khata' = 'status'): string {
+  const phone = normalizePhone(job.customerPhone);
+  const billing = calculateJobBilling(job.estimatedCost, job.advancePaid, job.finalCost);
+  const safeShop = sanitizeText(shopName, 60) || 'RepairWala Shop';
+  const safeCustomer = sanitizeText(job.customerName, 60);
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const trackUrl = origin ? `${origin}/track?id=${encodeURIComponent(job.jobCode)}` : '';
+
+  let message = '';
+  if (mode === 'khata') {
+    message = [
+      `Namaste ${safeCustomer} ji,`,
+      `${safeShop} se payment reminder:`,
+      `Job ID: ${job.jobCode} (${job.itemType}${job.itemModel ? ` - ${job.itemModel}` : ''})`,
+      `Total Bill: ${formatINR(billing.totalCost)}`,
+      `Advance Jama: ${formatINR(billing.advancePaid)}`,
+      `Baki Paisa: ${formatINR(billing.balanceAmount)}`,
+      `Kripya baki payment clear karein. Dhanyawad.`,
+    ].join('\n');
+  } else if (job.status === 'Ready') {
+    message = [
+      `Namaste ${safeCustomer} ji,`,
+      `Aapka kaam ready hai!`,
+      `Shop: ${safeShop}`,
+      `Job ID: ${job.jobCode}`,
+      `Item: ${job.itemType}${job.itemModel ? ` (${job.itemModel})` : ''}`,
+      `Total Cost: ${formatINR(billing.totalCost)}`,
+      `Advance: ${formatINR(billing.advancePaid)}`,
+      `Baki Paisa: ${formatINR(billing.balanceAmount)}`,
+      trackUrl ? `Live Status: ${trackUrl}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  } else {
+    message = [
+      `Namaste ${safeCustomer} ji,`,
+      `${safeShop} me aapke repair job ka update:`,
+      `Job ID: ${job.jobCode}`,
+      `Item: ${job.itemType}${job.itemModel ? ` (${job.itemModel})` : ''}`,
+      `Status: ${job.status}`,
+      `Delivery Date: ${job.deliveryDate}`,
+      `Baki Paisa: ${formatINR(billing.balanceAmount)}`,
+      trackUrl ? `Track Karein: ${trackUrl}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  return `https://wa.me/91${phone}?text=${encodeURIComponent(message)}`;
+}
+
+/** Computes accurate dashboard KPI metrics straight from job records (always recalculates billing) */
+export function computeDashboardStats(jobs: readonly JobCard[], todayIsoDate: string) {
+  let todayCount = 0;
+  let pendingCount = 0;
+  let repairingCount = 0;
+  let readyCount = 0;
+  let deliveredCount = 0;
+  let totalBakiPaisa = 0;
+  let totalRevenueCollected = 0;
+
+  for (const job of jobs) {
+    if (job.createdAt.slice(0, 10) === todayIsoDate) todayCount += 1;
+    if (job.status === 'Pending') pendingCount += 1;
+    else if (job.status === 'Repairing') repairingCount += 1;
+    else if (job.status === 'Ready') readyCount += 1;
+    else if (job.status === 'Delivered') deliveredCount += 1;
+
+    const billing = calculateJobBilling(job.estimatedCost, job.advancePaid, job.finalCost);
+    totalBakiPaisa = roundMoney(totalBakiPaisa + billing.balanceAmount);
+    totalRevenueCollected = roundMoney(totalRevenueCollected + billing.advancePaid);
+  }
+
+  return {
+    totalJobs: jobs.length,
+    todayCount,
+    pendingCount,
+    repairingCount,
+    readyCount,
+    deliveredCount,
+    totalBakiPaisa,
+    totalRevenueCollected,
+  };
+}
+
+export function isValidCategory(value: string): value is ItemCategory {
+  return ITEM_CATEGORIES.includes(value as ItemCategory);
+}

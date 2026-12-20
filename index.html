@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>RepairWala – Job Card &amp; Khata App for Indian Repair Shops</title>
+    <meta
+      name="description"
+      content="Digital job cards, WhatsApp status updates, live customer tracking, and baki paisa khata for motor binding, mobile repair, bike garage, and AC shops in India."
+    />
+    <meta name="theme-color" content="#050507" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="RepairWala" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="RepairWala" />
+    <meta property="og:title" content="RepairWala – Job Card &amp; Khata App for Indian Repair Shops" />
+    <meta
+      property="og:description"
+      content="Create job cards in seconds, send WhatsApp updates, track baki paisa, and let customers check live repair status."
+    />
+    <meta property="og:image" content="/pwa-512x512.png" />
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="RepairWala – Job Card &amp; Khata App for Indian Repair Shops" />
+    <meta
+      name="twitter:description"
+      content="Paper register band karo. Job cards, WhatsApp status, aur baki khata ek luxury dark mobile app me."
+    />
+    <meta name="twitter:image" content="/pwa-512x512.png" />
+
+    <!-- Fonts: Archivo (Bold Industrial Display) + Plus Jakarta Sans (Clean Hinglish UI) + JetBrains Mono (Tabular IDs/₹) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800;900&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Schema.org Structured Data -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "RepairWala",
+        "applicationCategory": "BusinessApplication",
+        "operatingSystem": "All",
+        "description": "Workshop job card, WhatsApp status update, live customer tracking, and khata ledger SaaS for Indian repair shops.",
+        "offers": [
+          {
+            "@type": "Offer",
+            "name": "Free Plan",
+            "price": "0",
+            "priceCurrency": "INR"
+          },
+          {
+            "@type": "Offer",
+            "name": "Pro Plan",
+            "price": "299",
+            "priceCurrency": "INR"
+          }
+        ]
+      }
+    </script>
+  </head>
+  <body class="bg-[#050507] text-[#F5F5F7] antialiased selection:bg-violet-500/40 selection:text-white">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

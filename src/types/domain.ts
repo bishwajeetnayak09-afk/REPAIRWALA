@@ -1,0 +1,125 @@
+export type ItemCategory = 'Motor' | 'Mobile' | 'Bike' | 'AC' | 'Other';
+export type JobStatus = 'Pending' | 'Repairing' | 'Ready' | 'Delivered';
+export type UserRole = 'owner' | 'staff';
+export type PlanTier = 'free' | 'pro';
+
+export type AppRoute =
+  | '/'
+  | '/track'
+  | '/login'
+  | '/signup'
+  | '/privacy'
+  | '/terms'
+  | '/refund'
+  | '/dashboard'
+  | '/dashboard/jobs'
+  | '/dashboard/new'
+  | '/dashboard/khata'
+  | '/dashboard/settings';
+
+export interface ShopProfile {
+  id: string;
+  shopName: string;
+  ownerName: string;
+  email: string;
+  phone: string;
+  address: string;
+  role: UserRole;
+  plan: PlanTier;
+  planValidUntil: string | null;
+  dpdpConsentAt: string;
+  nextJobNumber: number;
+  createdAt: string;
+}
+
+export interface JobCard {
+  id: string;
+  shopId: string;
+  jobCode: string;
+  customerName: string;
+  customerPhone: string;
+  itemType: ItemCategory;
+  itemModel: string;
+  problem: string;
+  photoDataUrl: string | null;
+  photoFilename: string | null;
+  estimatedCost: number;
+  advancePaid: number;
+  finalCost: number | null;
+  /** Always recomputed from finalCost/estimatedCost - advancePaid; never trusted from raw input */
+  balanceAmount: number;
+  status: JobStatus;
+  deliveryDate: string;
+  dpdpConsent: true;
+  dpdpConsentAt: string;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicTrackingResult {
+  jobCode: string;
+  shopName: string;
+  itemType: ItemCategory;
+  itemModel: string;
+  status: JobStatus;
+  deliveryDate: string;
+  estimatedCost: number;
+  finalCost: number | null;
+  advancePaid: number;
+  balanceAmount: number;
+  updatedAt: string;
+}
+
+export interface CreateJobInput {
+  customerName: string;
+  customerPhone: string;
+  itemType: ItemCategory;
+  itemModel?: string;
+  problem: string;
+  photoDataUrl?: string | null;
+  photoFilename?: string | null;
+  estimatedCost: number;
+  advancePaid: number;
+  deliveryDate: string;
+  dpdpConsent: boolean;
+  notes?: string;
+}
+
+export interface RateLimitState {
+  attempts: number;
+  lockedUntil: number | null;
+}
+
+export interface WaitlistEntry {
+  email: string;
+  shopCategory: ItemCategory;
+  createdAt: string;
+}
+
+export interface PaymentIntentRecord {
+  idempotencyKey: string;
+  provider: 'razorpay' | 'dodo';
+  amountPaise: number;
+  currency: 'INR';
+  status: 'awaiting_webhook';
+  createdAt: string;
+}
+
+export const FREE_PLAN_JOB_LIMIT = 30;
+export const PRO_PLAN_PRICE_INR = 299;
+export const PRO_PLAN_PRICE_PAISE = 29900;
+export const JOB_STATUS_ORDER: readonly JobStatus[] = [
+  'Pending',
+  'Repairing',
+  'Ready',
+  'Delivered',
+] as const;
+
+export const ITEM_CATEGORIES: readonly ItemCategory[] = [
+  'Motor',
+  'Mobile',
+  'Bike',
+  'AC',
+  'Other',
+] as const;

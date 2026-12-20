@@ -1,0 +1,609 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ChevronRight,
+  IndianRupee,
+  LayoutDashboard,
+  ListChecks,
+  LogOut,
+  MessageCircle,
+  Plus,
+  Search,
+  Settings,
+  Wrench,
+} from 'lucide-react';
+import type {
+  AppRoute,
+  CreateJobInput,
+  JobCard,
+  JobStatus,
+  ShopProfile,
+} from '../types/domain';
+import { FREE_PLAN_JOB_LIMIT, JOB_STATUS_ORDER } from '../types/domain';
+import {
+  buildWhatsAppUrl,
+  calculateJobBilling,
+  computeDashboardStats,
+  formatINR,
+} from '../utils/security';
+import { TiltCard } from './TiltCard';
+import { CreateJobView } from './CreateJobView';
+import { JobDetailView } from './JobDetailView';
+import { SettingsView } from './SettingsView';
+
+interface DashboardShellProps {
+  route: AppRoute;
+  shop: ShopProfile;
+  jobs: JobCard[];
+  onNavigate: (route: AppRoute) => void;
+  onCreateJob: (input: CreateJobInput) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onUpdateJob: (
+    jobId: string,
+    updates: { status?: JobStatus; finalCost?: number | null; advancePaid?: number; notes?: string },
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onDeleteJob: (jobId: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onShopUpdated: (shop: ShopProfile) => void;
+  onJobsCleared: () => void;
+  onLogout: () => void;
+}
+
+type StatusFilter = 'All' | JobStatus;
+
+export const DashboardShell: React.FC<DashboardShellProps> = ({
+  route,
+  shop,
+  jobs,
+  onNavigate,
+  onCreateJob,
+  onUpdateJob,
+  onDeleteJob,
+  onShopUpdated,
+  onJobsCleared,
+  onLogout,
+}) => {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('All');
+  const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const stats = useMemo(() => computeDashboardStats(jobs, todayIso), [jobs, todayIso]);
+
+  const selectedJob = useMemo(
+    () => (selectedJobId ? jobs.find((j) => j.id === selectedJobId) ?? null : null),
+    [jobs, selectedJobId],
+  );
+
+  const filteredJobs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return jobs.filter((job) => {
+      if (statusFilter !== 'All' && job.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        job.customerName.toLowerCase().includes(q) ||
+        job.customerPhone.includes(q) ||
+        job.jobCode.toLowerCase().includes(q) ||
+        job.itemType.toLowerCase().includes(q)
+      );
+    });
+  }, [jobs, searchQuery, statusFilter]);
+
+  const khataJobs = useMemo(
+    () =>
+      jobs
+        .map((j) => ({
+          job: j,
+          billing: calculateJobBilling(j.estimatedCost, j.advancePaid, j.finalCost),
+        }))
+        .filter((entry) => entry.billing.balanceAmount > 0),
+    [jobs],
+  );
+
+  const handleOpenJob = (jobId: string) => {
+    setSelectedJobId(jobId);
+  };
+
+  const handleNavClick = (target: AppRoute) => {
+    setSelectedJobId(null);
+    onNavigate(target);
+  };
+
+  const displayShopName = shop.shopName?.trim() || 'Apni Dukaan Ka Naam';
+
+  const navItems: { route: AppRoute; label: string; icon: React.FC<{ className?: string }> }[] = [
+    { route: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { route: '/dashboard/jobs', label: 'Jobs', icon: ListChecks },
+    { route: '/dashboard/new', label: 'Naya Kaam', icon: Plus },
+    { route: '/dashboard/khata', label: 'Khata', icon: IndianRupee },
+    { route: '/dashboard/settings', label: 'Dukaan Settings', icon: Settings },
+  ];
+
+  const renderStatusText = (status: JobStatus) => {
+    if (status === 'Ready') return 'Kaam Ready Hai';
+    return status;
+  };
+
+  const renderStatusColor = (status: JobStatus) => {
+    if (status === 'Ready') return 'text-emerald-300';
+    if (status === 'Repairing') return 'text-blue-300';
+    if (status === 'Delivered') return 'text-[#9b9ba8]';
+    return 'text-amber-300';
+  };
+
+  return (
+    <div className="min-h-screen bg-[#050507] text-[#F5F5F7] flex flex-col lg:flex-row">
+      {/* Grain texture */}
+      <div className="pointer-events-none fixed inset-0 rw-grain opacity-[0.14] z-0" aria-hidden="true" />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed top-0 right-0 h-[28rem] w-[36rem] rounded-full bg-violet-700/15 blur-[140px] z-0"
+      />
+
+      {/* Desktop Sidebar */}
+      <aside className="no-print hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-white/[0.08] bg-[#060609]/90 backdrop-blur-xl z-30 p-5 justify-between">
+        <div>
+          <button
+            type="button"
+            onClick={() => handleNavClick('/dashboard')}
+            className="font-display text-xl font-extrabold tracking-tight text-white cursor-pointer"
+          >
+            RepairWala
+          </button>
+          <p className="text-xs text-[#8f8fa0] mt-1 truncate">{displayShopName}</p>
+
+          <nav aria-label="Dashboard navigation" className="mt-8 space-y-1.5">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = !selectedJob && route === item.route;
+              return (
+                <button
+                  key={item.route}
+                  type="button"
+                  onClick={() => handleNavClick(item.route)}
+                  className={`w-full flex items-center gap-3 min-h-[44px] rounded-2xl px-4 text-sm font-medium transition cursor-pointer ${
+                    active
+                      ? 'bg-gradient-to-r from-violet-600/30 to-blue-600/20 text-white border border-violet-500/30'
+                      : 'text-[#a1a1b0] hover:text-white hover:bg-white/[0.05] border border-transparent'
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        <div className="space-y-3 border-t border-white/[0.08] pt-4">
+          <div className="text-xs text-[#8f8fa0]">
+            <p className="text-white font-medium truncate">{shop.ownerName}</p>
+            <p className="font-mono mt-0.5 tabular-nums">
+              {shop.plan.toUpperCase()} · {jobs.length}/{shop.plan === 'free' ? FREE_PLAN_JOB_LIMIT : '∞'} jobs
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="w-full flex items-center gap-2 min-h-[40px] rounded-xl border border-white/10 hover:bg-white/10 px-3 text-xs font-medium text-[#b4b4c0] hover:text-white transition cursor-pointer"
+          >
+            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Logout</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Mobile Compact Sticky Top Bar (52px) */}
+      <header className="no-print lg:hidden sticky top-0 z-30 h-[52px] border-b border-white/[0.08] bg-[#050507]/85 backdrop-blur-xl px-4 flex items-center justify-between gap-3">
+        <span className="font-display text-base font-extrabold text-white truncate">
+          {displayShopName}
+        </span>
+        <button
+          type="button"
+          onClick={() => handleNavClick('/dashboard/new')}
+          className="inline-flex items-center gap-1 rounded-full bg-violet-600 hover:bg-violet-500 px-3.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer min-h-[36px]"
+        >
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Add</span>
+        </button>
+      </header>
+
+      {/* Main Content Canvas */}
+      <main className="relative z-10 flex-1 lg:pl-64 px-4 sm:px-8 py-6 sm:py-8 pb-24 lg:pb-12">
+        <div className="mx-auto max-w-6xl">
+          {selectedJob ? (
+            <JobDetailView
+              shop={shop}
+              job={selectedJob}
+              onBack={() => setSelectedJobId(null)}
+              onUpdate={onUpdateJob}
+              onDelete={async (id) => {
+                const res = await onDeleteJob(id);
+                if (res.ok) setSelectedJobId(null);
+                return res;
+              }}
+            />
+          ) : route === '/dashboard/new' ? (
+            <CreateJobView
+              shop={shop}
+              currentJobCount={jobs.length}
+              onSubmitJob={async (input) => {
+                const res = await onCreateJob(input);
+                if (res.ok) {
+                  onNavigate('/dashboard/jobs');
+                }
+                return res;
+              }}
+              onCancel={() => handleNavClick('/dashboard')}
+            />
+          ) : route === '/dashboard/settings' ? (
+            <SettingsView
+              shop={shop}
+              jobs={jobs}
+              onShopUpdated={onShopUpdated}
+              onJobsCleared={onJobsCleared}
+              onLogout={onLogout}
+            />
+          ) : route === '/dashboard/khata' ? (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <p className="text-xs font-mono text-violet-300">KHATA LEDGER</p>
+                  <h1 className="font-display text-2xl sm:text-3xl font-bold text-white mt-1">
+                    Sabka Baki Paisa Ek Jagah
+                  </h1>
+                </div>
+                <div className="text-right">
+                  <p className="text-xs text-[#9b9ba8]">Total Baki Paisa</p>
+                  <p className="font-mono text-3xl font-bold text-white tabular-nums">
+                    {formatINR(stats.totalBakiPaisa)}
+                  </p>
+                </div>
+              </div>
+
+              {khataJobs.length === 0 ? (
+                <div className="rw-glass rounded-3xl p-10 text-center space-y-4">
+                  <IndianRupee className="h-9 w-9 text-[#5e5e6e] mx-auto" aria-hidden="true" />
+                  <h2 className="font-display text-xl font-semibold text-white">
+                    {jobs.length === 0 ? 'Abhi koi kaam nahi hai' : 'Koi baki paisa nahi hai'}
+                  </h2>
+                  <p className="text-sm text-[#9b9ba8]">
+                    {jobs.length === 0
+                      ? 'Pehla job card banate hi baki hisab yahan apne aap dikhega.'
+                      : 'Saare customers ka payment clear ho chuka hai.'}
+                  </p>
+                  {jobs.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleNavClick('/dashboard/new')}
+                      className="inline-flex items-center gap-2 min-h-[46px] rounded-full bg-gradient-to-r from-violet-600 to-blue-600 px-6 text-sm font-semibold text-white cursor-pointer"
+                    >
+                      <Plus className="h-4 w-4" aria-hidden="true" />
+                      <span>Pehla Kaam Add Karo</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="rw-glass rounded-3xl overflow-hidden divide-y divide-white/[0.07]">
+                  {khataJobs.map(({ job, billing }) => (
+                    <div
+                      key={job.id}
+                      className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 hover:bg-white/[0.03] transition"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleOpenJob(job.id)}
+                        className="text-left min-w-0 flex-1 cursor-pointer"
+                      >
+                        <p className="font-mono text-xs text-violet-300">{job.jobCode}</p>
+                        <p className="text-base font-semibold text-white truncate">
+                          {job.customerName}
+                        </p>
+                        <p className="text-xs text-[#9b9ba8] mt-0.5 font-mono">
+                          +91 {job.customerPhone} · {job.itemType}
+                        </p>
+                      </button>
+
+                      <div className="flex items-center gap-4">
+                        <div className="text-right">
+                          <p className="text-[11px] text-[#9b9ba8]">Baki Paisa</p>
+                          <p className="font-mono text-lg font-bold text-amber-300 tabular-nums">
+                            {formatINR(billing.balanceAmount)}
+                          </p>
+                        </div>
+                        <a
+                          href={buildWhatsAppUrl(job, displayShopName, 'khata')}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`Send WhatsApp payment reminder to ${job.customerName}`}
+                          className="inline-flex items-center justify-center min-h-[42px] min-w-[42px] rounded-full bg-emerald-600/85 hover:bg-emerald-500 text-white transition"
+                        >
+                          <MessageCircle className="h-4 w-4" aria-hidden="true" />
+                        </a>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : route === '/dashboard/jobs' ? (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
+                    Saare Job Cards
+                  </h1>
+                  <p className="text-sm text-[#9b9ba8] mt-1 font-mono tabular-nums">
+                    Total {jobs.length} jobs
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleNavClick('/dashboard/new')}
+                  className="inline-flex items-center gap-2 min-h-[44px] rounded-full bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-5 text-sm font-semibold text-white transition cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <span>Naya Kaam Add Karo</span>
+                </button>
+              </div>
+
+              {/* Search + Status Filter Tabs */}
+              <div className="flex flex-col md:flex-row gap-3">
+                <div className="relative flex-1">
+                  <Search
+                    className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-[#7d7d8c]"
+                    aria-hidden="true"
+                  />
+                  <label htmlFor="jobs-search" className="sr-only">
+                    Search jobs
+                  </label>
+                  <input
+                    id="jobs-search"
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Naam, phone number ya JOB-1001 search karo..."
+                    className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 pl-11 pr-4 text-sm text-white placeholder:text-[#6e6e7d] focus:border-violet-400 focus:outline-none"
+                  />
+                </div>
+                <div
+                  className="flex items-center gap-1 overflow-x-auto rounded-2xl border border-white/10 bg-white/[0.03] p-1"
+                  role="tablist"
+                  aria-label="Filter jobs by status"
+                >
+                  {(['All', ...JOB_STATUS_ORDER] as StatusFilter[]).map((tab) => (
+                    <button
+                      key={tab}
+                      type="button"
+                      role="tab"
+                      aria-selected={statusFilter === tab}
+                      onClick={() => setStatusFilter(tab)}
+                      className={`min-h-[38px] px-3.5 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 transition cursor-pointer ${
+                        statusFilter === tab
+                          ? 'bg-white text-[#050507]'
+                          : 'text-[#a1a1b0] hover:text-white'
+                      }`}
+                    >
+                      {tab}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {filteredJobs.length === 0 ? (
+                <div className="rw-glass rounded-3xl p-10 text-center space-y-4">
+                  <Wrench className="h-9 w-9 text-[#5e5e6e] mx-auto" aria-hidden="true" />
+                  <h2 className="font-display text-xl font-semibold text-white">
+                    {jobs.length === 0 ? 'Abhi koi kaam nahi hai' : 'Search se koi job match nahi hua'}
+                  </h2>
+                  {jobs.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleNavClick('/dashboard/new')}
+                      className="inline-flex items-center gap-2 min-h-[46px] rounded-full bg-gradient-to-r from-violet-600 to-blue-600 px-6 text-sm font-semibold text-white cursor-pointer"
+                    >
+                      <Plus className="h-4 w-4" aria-hidden="true" />
+                      <span>Pehla Kaam Add Karo</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="rw-glass rounded-3xl overflow-hidden divide-y divide-white/[0.07]">
+                  {filteredJobs.map((job) => {
+                    const billing = calculateJobBilling(
+                      job.estimatedCost,
+                      job.advancePaid,
+                      job.finalCost,
+                    );
+                    return (
+                      <button
+                        key={job.id}
+                        type="button"
+                        onClick={() => handleOpenJob(job.id)}
+                        className="w-full p-4 sm:p-5 flex items-center justify-between gap-4 text-left hover:bg-white/[0.04] transition cursor-pointer"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs">
+                            <span className="font-mono text-violet-300">{job.jobCode}</span>
+                            <span className="text-[#5e5e6c]" aria-hidden="true">·</span>
+                            <span className={renderStatusColor(job.status)}>
+                              {renderStatusText(job.status)}
+                            </span>
+                            <span className="text-[#5e5e6c]" aria-hidden="true">·</span>
+                            <span className="text-[#9b9ba8]">{job.itemType}</span>
+                          </div>
+                          <p className="text-base font-semibold text-white truncate mt-1">
+                            {job.customerName}
+                          </p>
+                          <p className="text-xs text-[#9b9ba8] truncate mt-0.5">
+                            +91 {job.customerPhone} · {job.problem}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-3 shrink-0">
+                          <div className="text-right">
+                            <p className="text-[11px] text-[#9b9ba8]">Baki Paisa</p>
+                            <p className="font-mono text-sm sm:text-base font-semibold text-white tabular-nums">
+                              {formatINR(billing.balanceAmount)}
+                            </p>
+                          </div>
+                          <ChevronRight className="h-4 w-4 text-[#6e6e7d]" aria-hidden="true" />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+            /* === OVERVIEW DASHBOARD === */
+            <div className="space-y-8">
+              <div className="flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <p className="text-xs text-[#9b9ba8]">Welcome back, {shop.ownerName}</p>
+                  <h1 className="font-display text-2xl sm:text-4xl font-bold text-white mt-1">
+                    {displayShopName}
+                  </h1>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleNavClick('/dashboard/new')}
+                  className="inline-flex items-center gap-2 min-h-[46px] rounded-full bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-6 text-sm font-semibold text-white shadow-[0_12px_32px_-8px_rgba(124,58,237,0.6)] transition cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <span>Naya Kaam Add Karo</span>
+                </button>
+              </div>
+
+              {/* 4 KPI Floating Glass Cards (Zero Dummy Data: starts 0, 0, 0, ₹0) */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <TiltCard maxTilt={4} className="p-5 sm:p-6">
+                  <p className="text-xs sm:text-sm text-[#9b9ba8]">Aaj Ke Kaam</p>
+                  <p className="font-mono text-3xl sm:text-4xl font-bold text-white mt-3 tabular-nums">
+                    {stats.todayCount}
+                  </p>
+                </TiltCard>
+                <TiltCard maxTilt={4} className="p-5 sm:p-6">
+                  <p className="text-xs sm:text-sm text-[#9b9ba8]">Pending</p>
+                  <p className="font-mono text-3xl sm:text-4xl font-bold text-amber-300 mt-3 tabular-nums">
+                    {stats.pendingCount}
+                  </p>
+                </TiltCard>
+                <TiltCard maxTilt={4} className="p-5 sm:p-6">
+                  <p className="text-xs sm:text-sm text-[#9b9ba8]">Kaam Ready Hai</p>
+                  <p className="font-mono text-3xl sm:text-4xl font-bold text-emerald-300 mt-3 tabular-nums">
+                    {stats.readyCount}
+                  </p>
+                </TiltCard>
+                <TiltCard maxTilt={4} className="p-5 sm:p-6">
+                  <p className="text-xs sm:text-sm text-[#9b9ba8]">Total Baki Paisa</p>
+                  <p className="font-mono text-2xl sm:text-3xl font-bold text-violet-200 mt-3 tabular-nums">
+                    {formatINR(stats.totalBakiPaisa)}
+                  </p>
+                </TiltCard>
+              </div>
+
+              {/* Empty State OR Recent Job Cards */}
+              {jobs.length === 0 ? (
+                <div className="rw-glass rounded-3xl p-10 sm:p-16 text-center space-y-4">
+                  <div className="h-14 w-14 rounded-2xl bg-violet-600/15 border border-violet-500/30 flex items-center justify-center mx-auto">
+                    <Wrench className="h-6 w-6 text-violet-300" aria-hidden="true" />
+                  </div>
+                  <h2 className="font-display text-2xl font-bold text-white">
+                    Abhi koi kaam nahi hai
+                  </h2>
+                  <p className="text-sm sm:text-base text-[#9b9ba8] max-w-md mx-auto">
+                    Dashboard bilkul fresh aur empty hai (0 jobs, ₹0). Pehla repair job card
+                    banayein — auto ID <span className="font-mono text-white">JOB-1001</span> milega.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleNavClick('/dashboard/new')}
+                    className="mt-2 inline-flex items-center gap-2 min-h-[48px] rounded-full bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-7 text-sm font-semibold text-white transition cursor-pointer"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    <span>Pehla Kaam Add Karo</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-display text-lg font-semibold text-white">
+                      Recent Job Cards
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => handleNavClick('/dashboard/jobs')}
+                      className="text-xs sm:text-sm text-violet-300 hover:text-violet-200 cursor-pointer"
+                    >
+                      View all ({jobs.length})
+                    </button>
+                  </div>
+                  <div className="rw-glass rounded-3xl overflow-hidden divide-y divide-white/[0.07]">
+                    {jobs.slice(0, 5).map((job) => {
+                      const billing = calculateJobBilling(
+                        job.estimatedCost,
+                        job.advancePaid,
+                        job.finalCost,
+                      );
+                      return (
+                        <button
+                          key={job.id}
+                          type="button"
+                          onClick={() => handleOpenJob(job.id)}
+                          className="w-full p-4 sm:p-5 flex items-center justify-between gap-4 text-left hover:bg-white/[0.04] transition cursor-pointer"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-mono text-violet-300">
+                              {job.jobCode}{' '}
+                              <span className="text-[#5e5e6c]">·</span>{' '}
+                              <span className={renderStatusColor(job.status)}>
+                                {renderStatusText(job.status)}
+                              </span>
+                            </p>
+                            <p className="text-base font-semibold text-white truncate mt-0.5">
+                              {job.customerName}
+                            </p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="font-mono text-sm sm:text-base font-semibold text-white tabular-nums">
+                              {formatINR(billing.balanceAmount)}
+                            </p>
+                            <p className="text-[11px] text-[#8f8fa0]">Baki Paisa</p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </main>
+
+      {/* Mobile Fixed Bottom Tab Bar (64px — keeps total sticky height <= 14% of 844px!) */}
+      <nav
+        aria-label="Mobile dashboard tabs"
+        className="no-print lg:hidden fixed bottom-0 left-0 right-0 z-40 h-16 pb-safe border-t border-white/[0.08] bg-[#060609]/92 backdrop-blur-xl grid grid-cols-5 items-center"
+      >
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = !selectedJob && route === item.route;
+          return (
+            <button
+              key={item.route}
+              type="button"
+              onClick={() => handleNavClick(item.route)}
+              className={`flex flex-col items-center justify-center h-full min-h-[44px] transition cursor-pointer ${
+                active ? 'text-violet-300' : 'text-[#8f8fa0]'
+              }`}
+            >
+              <Icon className="h-5 w-5" aria-hidden="true" />
+              <span className="text-[10px] font-medium mt-1 whitespace-nowrap">
+                {item.route === '/dashboard/settings' ? 'Settings' : item.label}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
+    </div>
+  );
+};

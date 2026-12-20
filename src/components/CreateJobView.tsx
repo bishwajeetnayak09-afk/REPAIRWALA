@@ -1,0 +1,398 @@
+import React, { useRef, useState } from 'react';
+import { Camera, CheckCircle2, ShieldAlert, UploadCloud, X } from 'lucide-react';
+import type { CreateJobInput, ItemCategory, ShopProfile } from '../types/domain';
+import { FREE_PLAN_JOB_LIMIT, ITEM_CATEGORIES } from '../types/domain';
+import {
+  calculateJobBilling,
+  formatINR,
+  formatJobCode,
+  validateUploadMetadata,
+  verifyImageMagicBytes,
+} from '../utils/security';
+import { TiltCard } from './TiltCard';
+
+interface CreateJobViewProps {
+  shop: ShopProfile;
+  currentJobCount: number;
+  onSubmitJob: (input: CreateJobInput) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onCancel: () => void;
+}
+
+export const CreateJobView: React.FC<CreateJobViewProps> = ({
+  shop,
+  currentJobCount,
+  onSubmitJob,
+  onCancel,
+}) => {
+  const defaultDelivery = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [itemType, setItemType] = useState<ItemCategory>('Motor');
+  const [itemModel, setItemModel] = useState('');
+  const [problem, setProblem] = useState('');
+  const [estimatedCost, setEstimatedCost] = useState('');
+  const [advancePaid, setAdvancePaid] = useState('0');
+  const [deliveryDate, setDeliveryDate] = useState(defaultDelivery);
+  const [notes, setNotes] = useState('');
+  const [dpdpConsent, setDpdpConsent] = useState(false);
+
+  const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
+  const [photoFilename, setPhotoFilename] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const billingPreview = calculateJobBilling(
+    Number(estimatedCost) || 0,
+    Number(advancePaid) || 0,
+    null,
+  );
+
+  const limitReached = shop.plan === 'free' && currentJobCount >= FREE_PLAN_JOB_LIMIT;
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    setUploadError(null);
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const metaCheck = validateUploadMetadata({
+      name: file.name,
+      type: file.type,
+      size: file.size,
+    });
+    if (!metaCheck.ok) {
+      setUploadError(metaCheck.error);
+      e.target.value = '';
+      return;
+    }
+
+    // Verify true magic bytes header so spoofed scripts (.php/.html/.svg renamed .jpg) are rejected
+    const headerBuf = await file.slice(0, 16).arrayBuffer();
+    const bytes = new Uint8Array(headerBuf);
+    if (!verifyImageMagicBytes(bytes, file.type)) {
+      setUploadError(
+        'Security check failed: File content valid JPG, PNG, ya WEBP image nahi hai.',
+      );
+      e.target.value = '';
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setPhotoDataUrl(reader.result);
+        setPhotoFilename(metaCheck.safeFilename);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    setSaving(true);
+    const res = await onSubmitJob({
+      customerName,
+      customerPhone,
+      itemType,
+      itemModel,
+      problem,
+      photoDataUrl,
+      photoFilename,
+      estimatedCost: Number(estimatedCost),
+      advancePaid: Number(advancePaid || 0),
+      deliveryDate,
+      dpdpConsent,
+      notes,
+    });
+    setSaving(false);
+    if (!res.ok) {
+      setFormError(res.error);
+    }
+  };
+
+  return (
+    <div className="max-w-3xl space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <p className="font-mono text-xs text-violet-300">
+            Next Job ID: {formatJobCode(Math.max(1001, shop.nextJobNumber))}
+          </p>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-white mt-1">
+            Naya Kaam Add Karo
+          </h1>
+        </div>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="rounded-full border border-white/15 px-4 py-2 text-xs font-medium text-[#b4b4c0] hover:text-white hover:bg-white/10 transition min-h-[40px] cursor-pointer"
+        >
+          Cancel
+        </button>
+      </div>
+
+      {limitReached && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-amber-400/40 bg-amber-950/35 p-4 text-sm text-amber-100"
+        >
+          Free plan limit ({FREE_PLAN_JOB_LIMIT} jobs) poori ho gayi hai. Settings me jaakar Pro
+          plan (₹299/month) dekhein ya purane job cards delete karein.
+        </div>
+      )}
+
+      <TiltCard maxTilt={1.5} className="p-6 sm:p-8">
+        <form onSubmit={handleSubmit} className="space-y-6">
+          {/* Customer Details */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="job-cust-name" className="block text-xs font-medium text-[#b4b4c0] mb-1.5">
+                Customer Ka Naam *
+              </label>
+              <input
+                id="job-cust-name"
+                type="text"
+                required
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value)}
+                placeholder="Ramesh Kumar"
+                className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 text-sm text-white placeholder:text-[#6e6e7d] focus:border-violet-400 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="job-cust-phone" className="block text-xs font-medium text-[#b4b4c0] mb-1.5">
+                WhatsApp Number (10-digit) *
+              </label>
+              <input
+                id="job-cust-phone"
+                type="tel"
+                inputMode="numeric"
+                required
+                value={customerPhone}
+                onChange={(e) => setCustomerPhone(e.target.value)}
+                placeholder="9876543210"
+                className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 font-mono text-sm text-white placeholder:text-[#6e6e7d] focus:border-violet-400 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Item Category Selector */}
+          <div>
+            <span className="block text-xs font-medium text-[#b4b4c0] mb-2">Item Type *</span>
+            <div className="grid grid-cols-3 sm:grid-cols-5 gap-2" role="group" aria-label="Select item category">
+              {ITEM_CATEGORIES.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setItemType(cat)}
+                  className={`min-h-[44px] rounded-2xl border text-xs sm:text-sm font-medium transition cursor-pointer ${
+                    itemType === cat
+                      ? 'border-violet-400 bg-violet-600/25 text-white'
+                      : 'border-white/10 bg-white/[0.03] text-[#a1a1b0] hover:bg-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="job-model" className="block text-xs font-medium text-[#b4b4c0] mb-1.5">
+                Brand / Model (Optional)
+              </label>
+              <input
+                id="job-model"
+                type="text"
+                value={itemModel}
+                onChange={(e) => setItemModel(e.target.value)}
+                placeholder="Jaise: Crompton 1HP / iPhone 13 / Splendor"
+                className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 text-sm text-white placeholder:text-[#6e6e7d] focus:border-violet-400 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label htmlFor="job-delivery" className="block text-xs font-medium text-[#b4b4c0] mb-1.5">
+                Delivery Date *
+              </label>
+              <input
+                id="job-delivery"
+                type="date"
+                required
+                value={deliveryDate}
+                onChange={(e) => setDeliveryDate(e.target.value)}
+                className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 font-mono text-sm text-white focus:border-violet-400 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="job-problem" className="block text-xs font-medium text-[#b4b4c0] mb-1.5">
+              Problem / Kya Kharab Hai *
+            </label>
+            <textarea
+              id="job-problem"
+              required
+              rows={3}
+              value={problem}
+              onChange={(e) => setProblem(e.target.value)}
+              placeholder="Jaise: Motor coil jal gaya hai, bearing change karna hai..."
+              className="w-full rounded-2xl border border-white/15 bg-black/50 p-4 text-sm text-white placeholder:text-[#6e6e7d] focus:border-violet-400 focus:outline-none"
+            />
+          </div>
+
+          {/* Secure Photo Upload */}
+          <div>
+            <label htmlFor="job-photo" className="block text-xs font-medium text-[#b4b4c0] mb-1.5">
+              Item Photo (Optional · sirf JPG, PNG, WEBP · max 3MB)
+            </label>
+            <div className="flex flex-wrap items-center gap-3">
+              <input
+                ref={fileInputRef}
+                id="job-photo"
+                type="file"
+                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-2 min-h-[46px] rounded-2xl border border-dashed border-white/25 bg-white/[0.03] hover:bg-white/[0.08] px-5 text-sm text-[#d4d4dc] transition cursor-pointer"
+              >
+                {photoDataUrl ? (
+                  <Camera className="h-4 w-4 text-violet-300" aria-hidden="true" />
+                ) : (
+                  <UploadCloud className="h-4 w-4 text-violet-300" aria-hidden="true" />
+                )}
+                <span>{photoDataUrl ? 'Photo Change Karein' : 'Photo Upload Karein'}</span>
+              </button>
+
+              {photoDataUrl && (
+                <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-black/40 p-2 pr-3">
+                  <img
+                    src={photoDataUrl}
+                    alt="Uploaded repair item preview"
+                    className="h-10 w-10 rounded-xl object-cover"
+                  />
+                  <span className="font-mono text-xs text-[#a1a1b0] max-w-[140px] truncate">
+                    {photoFilename}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Remove uploaded photo"
+                    onClick={() => {
+                      setPhotoDataUrl(null);
+                      setPhotoFilename(null);
+                      if (fileInputRef.current) fileInputRef.current.value = '';
+                    }}
+                    className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-white/10 text-[#9b9ba8] hover:text-white cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
+            </div>
+            {uploadError && (
+              <p role="alert" className="mt-2 text-xs text-rose-300 flex items-center gap-1.5">
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{uploadError}</span>
+              </p>
+            )}
+          </div>
+
+          {/* Pricing with Live Auto-Calculated Balance */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 border-t border-white/10 pt-5">
+            <div>
+              <label htmlFor="job-est" className="block text-xs font-medium text-[#b4b4c0] mb-1.5">
+                Estimated Cost (₹) *
+              </label>
+              <input
+                id="job-est"
+                type="number"
+                min="0"
+                step="1"
+                required
+                value={estimatedCost}
+                onChange={(e) => setEstimatedCost(e.target.value)}
+                placeholder="1200"
+                className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 font-mono text-sm text-white placeholder:text-[#6e6e7d] focus:border-violet-400 focus:outline-none tabular-nums"
+              />
+            </div>
+            <div>
+              <label htmlFor="job-adv" className="block text-xs font-medium text-[#b4b4c0] mb-1.5">
+                Advance Jama (₹)
+              </label>
+              <input
+                id="job-adv"
+                type="number"
+                min="0"
+                step="1"
+                value={advancePaid}
+                onChange={(e) => setAdvancePaid(e.target.value)}
+                placeholder="300"
+                className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 font-mono text-sm text-white placeholder:text-[#6e6e7d] focus:border-violet-400 focus:outline-none tabular-nums"
+              />
+            </div>
+            <div className="rounded-2xl border border-violet-500/30 bg-violet-950/25 px-4 py-2.5 flex flex-col justify-center">
+              <span className="text-[11px] text-violet-200">Auto Baki Paisa</span>
+              <span className="font-mono text-xl font-semibold text-white tabular-nums">
+                {formatINR(billingPreview.balanceAmount)}
+              </span>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="job-notes" className="block text-xs font-medium text-[#b4b4c0] mb-1.5">
+              Internal Shop Notes (Optional)
+            </label>
+            <input
+              id="job-notes"
+              type="text"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Jaise: Charger saath nahi diya hai"
+              className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 text-sm text-white placeholder:text-[#6e6e7d] focus:border-violet-400 focus:outline-none"
+            />
+          </div>
+
+          {/* Mandatory DPDP Act Consent Checkbox */}
+          <label className="flex items-start gap-3 rounded-2xl border border-white/10 bg-white/[0.025] p-4 text-xs sm:text-sm text-[#d4d4dc] leading-relaxed cursor-pointer">
+            <input
+              type="checkbox"
+              checked={dpdpConsent}
+              onChange={(e) => setDpdpConsent(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded accent-violet-500 shrink-0"
+            />
+            <span>
+              Customer ne apna naam/number status update ke liye dene ki permission di hai.
+            </span>
+          </label>
+
+          {formError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-2xl border border-rose-500/35 bg-rose-950/35 p-3.5 text-sm text-rose-200"
+            >
+              <ShieldAlert className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{formError}</span>
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row gap-3 pt-2">
+            <button
+              type="submit"
+              disabled={saving || limitReached}
+              className="flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 text-sm font-semibold text-white transition cursor-pointer disabled:opacity-50"
+            >
+              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+              <span>{saving ? 'Saving Job Card...' : 'Job Card Save Karo'}</span>
+            </button>
+          </div>
+        </form>
+      </TiltCard>
+    </div>
+  );
+};
