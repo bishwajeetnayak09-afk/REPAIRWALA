@@ -296,11 +296,6 @@ export function validateCreateJobInput(
       itemType: input.itemType,
       itemModel,
       problem,
-      photoDataUrl:
-        input.photoDataUrl && /^data:image\/(jpeg|png|webp);base64,/i.test(input.photoDataUrl)
-          ? input.photoDataUrl
-          : null,
-      photoFilename: input.photoFilename ? sanitizeText(input.photoFilename, 80) : null,
       estimatedCost: estCheck.value,
       advancePaid: advCheck.value,
       deliveryDate: input.deliveryDate,
@@ -690,8 +685,7 @@ export function anonymizeJobRecord(job: JobCard, deletedAtIso: string): JobCard 
     ...job,
     customerName: '',
     customerPhone: '',
-    photoDataUrl: null,
-    photoFilename: null,
+    photoPath: null,
     customerDataDeletedAt: deletedAtIso,
   };
 }

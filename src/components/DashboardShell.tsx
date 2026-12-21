@@ -59,7 +59,21 @@ interface DashboardShellProps {
   onNavigate: (route: AppRoute) => void;
   onCreateJob: (
     input: CreateJobInput,
-  ) => Promise<{ ok: true } | { ok: false; error: string; limitReached?: boolean }>;
+  ) => Promise<{ ok: true; job: JobCard } | { ok: false; error: string; limitReached?: boolean }>;
+  onUploadJobPhoto: (
+    jobId: string,
+    file: File,
+  ) => Promise<{ ok: true; job: JobCard; signedUrl: string | null } | { ok: false; error: string }>;
+  onReplaceJobPhoto: (
+    jobId: string,
+    file: File,
+  ) => Promise<
+    | { ok: true; job: JobCard; signedUrl: string | null; warning?: string }
+    | { ok: false; error: string }
+  >;
+  onDeleteJobPhoto: (
+    jobId: string,
+  ) => Promise<{ ok: true; job: JobCard } | { ok: false; error: string }>;
   onUpdateJob: (
     jobId: string,
     updates: {
@@ -105,6 +119,9 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   monthlyCountLoading,
   onNavigate,
   onCreateJob,
+  onUploadJobPhoto,
+  onReplaceJobPhoto,
+  onDeleteJobPhoto,
   onUpdateJob,
   onAddDeliveredPayment,
   onCancelJob,
@@ -476,6 +493,8 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               job={selectedJob}
               onBack={() => setSelectedJobId(null)}
               onUpdate={onUpdateJob}
+              onReplacePhoto={onReplaceJobPhoto}
+              onDeletePhoto={onDeleteJobPhoto}
               onAddDeliveredPayment={onAddDeliveredPayment}
               onCancel={onCancelJob}
               onDelete={onDeleteJob}
@@ -487,13 +506,9 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               monthlyJobCount={monthlyJobCount}
               monthlyCountLoading={monthlyCountLoading}
               nextJobCode={computeNextJobNo(jobs)}
-              onSubmitJob={async (input) => {
-                const res = await onCreateJob(input);
-                if (res.ok) {
-                  onNavigate('/dashboard/jobs');
-                }
-                return res;
-              }}
+              onCreateJobRow={onCreateJob}
+              onUploadJobPhoto={onUploadJobPhoto}
+              onComplete={() => onNavigate('/dashboard/jobs')}
               onOpenProModal={() => setShowProModal(true)}
               onCancel={() => handleNavClick('/dashboard')}
             />

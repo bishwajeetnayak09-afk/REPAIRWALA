@@ -54,8 +54,7 @@ export interface JobCard {
   itemType: ItemCategory;
   itemModel: string;
   problem: string;
-  photoDataUrl: string | null;
-  photoFilename: string | null;
+  photoPath: string | null;
   estimatedCost: number;
   advancePaid: number;
   finalCost: number | null;
@@ -131,8 +130,6 @@ export interface CreateJobInput {
   itemType: ItemCategory;
   itemModel?: string;
   problem: string;
-  photoDataUrl?: string | null;
-  photoFilename?: string | null;
   estimatedCost: number;
   advancePaid: number;
   deliveryDate: string;

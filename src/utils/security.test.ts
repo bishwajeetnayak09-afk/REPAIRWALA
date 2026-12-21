@@ -217,8 +217,7 @@ test('dashboard stats & WhatsApp builder handle zero and populated states accura
     itemType: 'Motor',
     itemModel: 'Crompton 1HP',
     problem: 'Bearing noise',
-    photoDataUrl: null,
-    photoFilename: null,
+    photoPath: null,
     estimatedCost: 1000,
     advancePaid: 300,
     finalCost: 1200,
@@ -426,8 +425,7 @@ test('Delivered job lock and DPDP customer-data anonymisation preserve proof saf
     itemType: 'Mobile',
     itemModel: 'Redmi Note 12',
     problem: 'Display cracked',
-    photoDataUrl: 'data:image/jpeg;base64,/9j/4AAQ',
-    photoFilename: 'crack.jpg',
+    photoPath: 'shop-1/job-99/abc.jpg',
     estimatedCost: 2200,
     advancePaid: 2200,
     finalCost: 2200,
@@ -453,8 +451,7 @@ test('Delivered job lock and DPDP customer-data anonymisation preserve proof saf
   assert.equal(anonymised.customerDataDeletedAt, deletedAt);
   assert.equal(anonymised.customerName, '');
   assert.equal(anonymised.customerPhone, '');
-  assert.equal(anonymised.photoDataUrl, null);
-  assert.equal(anonymised.photoFilename, null);
+  assert.equal(anonymised.photoPath, null);
 
   // Proof fields remain intact
   assert.equal(anonymised.jobCode, 'JOB-1099');
@@ -640,8 +637,7 @@ test('Phase 1 phone masking, advance cap, overdue detection, Khata filter, and W
     itemType: 'Bike',
     itemModel: 'Splendor',
     problem: 'Clutch plate',
-    photoDataUrl: null,
-    photoFilename: null,
+    photoPath: null,
     estimatedCost: 1000,
     advancePaid: 400,
     finalCost: 1000,
@@ -751,8 +747,7 @@ test('Phase 3 Step 3 excludes Cancelled jobs from totalBakiPaisa and filterKhata
     itemType: 'Mobile',
     itemModel: '',
     problem: 'Screen',
-    photoDataUrl: null,
-    photoFilename: null,
+    photoPath: null,
     estimatedCost: 1000,
     advancePaid: 200,
     finalCost: 1000,
@@ -966,8 +961,7 @@ test('Phase 4 todayCount respects Asia/Kolkata (IST) midnight boundary and Whats
     itemType: 'Motor',
     itemModel: '1HP',
     problem: 'Rewinding',
-    photoDataUrl: null,
-    photoFilename: null,
+    photoPath: null,
     estimatedCost: 1200,
     advancePaid: 400,
     finalCost: 1200,

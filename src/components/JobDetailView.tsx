@@ -2,15 +2,19 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
+  Camera,
   CheckCircle2,
   History,
+  ImageOff,
   IndianRupee,
   Lock,
   MessageCircle,
   Printer,
+  RefreshCw,
   ShieldAlert,
   Star,
   Trash2,
+  UploadCloud,
   X,
   XCircle,
 } from 'lucide-react';
@@ -25,6 +29,7 @@ import { JOB_STATUS_ORDER } from '../types/domain';
 import {
   addJobExpense,
   deleteJobExpense,
+  getJobPhotoSignedUrl,
   listJobExpenses,
   listJobHistory,
   listJobReview,
@@ -65,6 +70,16 @@ interface JobDetailViewProps {
       notes?: string;
     },
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onReplacePhoto: (
+    jobId: string,
+    file: File,
+  ) => Promise<
+    | { ok: true; job: JobCard; signedUrl: string | null; warning?: string }
+    | { ok: false; error: string }
+  >;
+  onDeletePhoto: (
+    jobId: string,
+  ) => Promise<{ ok: true; job: JobCard } | { ok: false; error: string }>;
   onAddDeliveredPayment: (
     jobId: string,
     addAmount: number,
@@ -84,6 +99,8 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
   job,
   onBack,
   onUpdate,
+  onReplacePhoto,
+  onDeletePhoto,
   onAddDeliveredPayment,
   onCancel,
   onDelete,
@@ -131,8 +148,17 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
   const [reviewFetchError, setReviewFetchError] = useState<string | null>(null);
   const [saveBtnState, setSaveBtnState] = useState<ButtonProgressState>('idle');
   const [expenseBtnState, setExpenseBtnState] = useState<ButtonProgressState>('idle');
+  const [signedPhotoUrl, setSignedPhotoUrl] = useState<string | null>(null);
+  const [photoLoading, setPhotoLoading] = useState<boolean>(Boolean(job.photoPath));
+  const [photoLoadError, setPhotoLoadError] = useState<string | null>(null);
+  const [photoActionBusy, setPhotoActionBusy] = useState<'uploading' | 'deleting' | null>(null);
+  const [photoActionError, setPhotoActionError] = useState<string | null>(null);
+  const [photoActionNotice, setPhotoActionNotice] = useState<string | null>(null);
+  const [confirmPhotoDelete, setConfirmPhotoDelete] = useState(false);
   const saveResetTimerRef = useRef<number | null>(null);
   const expenseResetTimerRef = useRef<number | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const photoRetryAttemptedRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -140,6 +166,43 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
       if (expenseResetTimerRef.current !== null) window.clearTimeout(expenseResetTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    photoRetryAttemptedRef.current = false;
+    setPhotoLoadError(null);
+    setConfirmPhotoDelete(false);
+
+    if (job.customerDataDeletedAt || !job.photoPath) {
+      setSignedPhotoUrl(null);
+      setPhotoLoading(false);
+      return;
+    }
+
+    setPhotoLoading(true);
+    getJobPhotoSignedUrl(job.photoPath)
+      .then((res) => {
+        if (!active) return;
+        setPhotoLoading(false);
+        if (res.ok) {
+          setSignedPhotoUrl(res.signedUrl);
+          setPhotoLoadError(null);
+        } else {
+          setSignedPhotoUrl(null);
+          setPhotoLoadError(res.error);
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setPhotoLoading(false);
+        setSignedPhotoUrl(null);
+        setPhotoLoadError('Photo load nahi ho paya.');
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [job.id, job.photoPath, job.customerDataDeletedAt]);
 
   // Keep form synced whenever user opens a different job card or job status/fields update
   useEffect(() => {
@@ -687,14 +750,191 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
               <p className="text-xs text-[#9b9ba8]">Reported Problem</p>
               <p className="text-sm text-[#d4d4dc] mt-0.5 leading-relaxed">{job.problem}</p>
             </div>
-            {!isAnonymized && job.photoDataUrl && (
-              <div className="pt-1">
-                <p className="text-xs text-[#9b9ba8] mb-2">Attached Item Photo</p>
-                <img
-                  src={job.photoDataUrl}
-                  alt={`${job.itemType} photo for ${job.jobCode}`}
-                  className="max-h-56 rounded-2xl border border-white/10 object-cover"
-                />
+            {!isAnonymized && (job.photoPath || !isReadOnlyLocked) && (
+              <div className="pt-1 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs text-[#9b9ba8]">Attached Item Photo</p>
+                  {!isReadOnlyLocked && (
+                    <div className="no-print flex flex-wrap items-center gap-2">
+                      <input
+                        ref={photoInputRef}
+                        type="file"
+                        disabled={photoActionBusy !== null}
+                        accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file) return;
+                          setPhotoActionError(null);
+                          setPhotoActionNotice(null);
+                          setConfirmPhotoDelete(false);
+                          setPhotoActionBusy('uploading');
+                          const res = await onReplacePhoto(job.id, file);
+                          setPhotoActionBusy(null);
+                          if (!res.ok) {
+                            setPhotoActionError(res.error);
+                            return;
+                          }
+                          if (res.signedUrl) {
+                            setSignedPhotoUrl(res.signedUrl);
+                            setPhotoLoadError(null);
+                            photoRetryAttemptedRef.current = false;
+                          }
+                          setPhotoActionNotice(res.warning ?? 'Photo save ho gaya.');
+                        }}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        disabled={photoActionBusy !== null}
+                        onClick={() => photoInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 min-h-[34px] rounded-xl border border-white/15 bg-white/[0.04] hover:bg-white/[0.09] px-3 text-xs font-medium text-[#d4d4dc] transition cursor-pointer disabled:opacity-50"
+                      >
+                        {job.photoPath ? (
+                          <Camera className="h-3.5 w-3.5 text-violet-300" aria-hidden="true" />
+                        ) : (
+                          <UploadCloud className="h-3.5 w-3.5 text-violet-300" aria-hidden="true" />
+                        )}
+                        <span>
+                          {photoActionBusy === 'uploading'
+                            ? 'Uploading photo...'
+                            : job.photoPath
+                            ? 'Photo Change Karein'
+                            : 'Photo Upload Karein'}
+                        </span>
+                      </button>
+
+                      {job.photoPath && !confirmPhotoDelete && (
+                        <button
+                          type="button"
+                          disabled={photoActionBusy !== null}
+                          onClick={() => {
+                            setPhotoActionError(null);
+                            setPhotoActionNotice(null);
+                            setConfirmPhotoDelete(true);
+                          }}
+                          className="inline-flex items-center gap-1.5 min-h-[34px] rounded-xl border border-rose-500/30 bg-rose-950/25 hover:bg-rose-950/45 px-3 text-xs font-medium text-rose-200 transition cursor-pointer disabled:opacity-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Photo Hatayein</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {!isReadOnlyLocked && confirmPhotoDelete && job.photoPath && (
+                  <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/35 bg-rose-950/30 px-3 py-2 text-xs text-rose-100">
+                    <span>Pakka ye photo delete karna hai?</span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={photoActionBusy !== null}
+                        onClick={async () => {
+                          setPhotoActionError(null);
+                          setPhotoActionNotice(null);
+                          setPhotoActionBusy('deleting');
+                          const res = await onDeletePhoto(job.id);
+                          setPhotoActionBusy(null);
+                          if (!res.ok) {
+                            setPhotoActionError(res.error);
+                            return;
+                          }
+                          setConfirmPhotoDelete(false);
+                          setSignedPhotoUrl(null);
+                          setPhotoLoadError(null);
+                          setPhotoActionNotice('Photo delete ho gaya.');
+                        }}
+                        className="min-h-[30px] rounded-lg bg-rose-600 hover:bg-rose-500 px-3 font-semibold text-white cursor-pointer disabled:opacity-50"
+                      >
+                        {photoActionBusy === 'deleting' ? 'Deleting...' : 'Haan, Delete'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={photoActionBusy !== null}
+                        onClick={() => setConfirmPhotoDelete(false)}
+                        className="min-h-[30px] rounded-lg border border-white/15 px-2.5 text-[#d4d4dc] hover:bg-white/10 cursor-pointer disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {job.photoPath ? (
+                  photoLoading ? (
+                    <div className="h-44 w-full max-w-xs rounded-2xl border border-white/10 bg-white/[0.03] flex items-center justify-center text-xs text-[#9b9ba8]">
+                      Photo load ho raha hai...
+                    </div>
+                  ) : photoLoadError || !signedPhotoUrl ? (
+                    <div className="rounded-2xl border border-white/10 bg-black/40 p-4 flex items-center justify-between gap-3 max-w-sm">
+                      <div className="flex items-center gap-2.5 text-xs text-[#9b9ba8]">
+                        <ImageOff className="h-4 w-4 text-[#7d7d8c] shrink-0" aria-hidden="true" />
+                        <span>{photoLoadError || 'Photo load nahi ho paya.'}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!job.photoPath) return;
+                          setPhotoLoading(true);
+                          setPhotoLoadError(null);
+                          const res = await getJobPhotoSignedUrl(job.photoPath, {
+                            forceRefresh: true,
+                          });
+                          setPhotoLoading(false);
+                          if (res.ok) {
+                            setSignedPhotoUrl(res.signedUrl);
+                          } else {
+                            setSignedPhotoUrl(null);
+                            setPhotoLoadError(res.error);
+                          }
+                        }}
+                        className="no-print inline-flex items-center gap-1 min-h-[32px] rounded-lg border border-white/15 px-2.5 text-xs text-[#d4d4dc] hover:bg-white/10 cursor-pointer shrink-0"
+                      >
+                        <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                        <span>Retry</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <img
+                      src={signedPhotoUrl}
+                      alt={`${job.itemType} photo for ${job.jobCode}`}
+                      onError={async () => {
+                        if (!photoRetryAttemptedRef.current && job.photoPath) {
+                          photoRetryAttemptedRef.current = true;
+                          setPhotoLoading(true);
+                          const refreshed = await getJobPhotoSignedUrl(job.photoPath, {
+                            forceRefresh: true,
+                          });
+                          setPhotoLoading(false);
+                          if (refreshed.ok && refreshed.signedUrl !== signedPhotoUrl) {
+                            setSignedPhotoUrl(refreshed.signedUrl);
+                            setPhotoLoadError(null);
+                            return;
+                          }
+                        }
+                        setSignedPhotoUrl(null);
+                        setPhotoLoadError('Photo load nahi ho paya.');
+                      }}
+                      className="max-h-56 rounded-2xl border border-white/10 object-cover"
+                    />
+                  )
+                ) : (
+                  <p className="text-xs text-[#7d7d8c]">Abhi koi photo attach nahi hai.</p>
+                )}
+
+                {photoActionError && (
+                  <p role="alert" className="no-print text-xs text-rose-300 flex items-center gap-1.5">
+                    <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{photoActionError}</span>
+                  </p>
+                )}
+                {photoActionNotice && (
+                  <p role="status" className="no-print text-xs text-emerald-300 flex items-center gap-1.5">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{photoActionNotice}</span>
+                  </p>
+                )}
               </div>
             )}
           </div>

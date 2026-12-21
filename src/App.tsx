@@ -13,14 +13,17 @@ import {
   clearLegacyDummyStorage,
   createJobCard,
   deleteJobCard,
+  deleteJobPhoto,
   fetchMonthlyJobCount,
   getAuthUser,
   getShopByOwnerId,
   listShopJobs,
   logoutShop,
   recordDeliveredJobPayment,
+  replaceJobPhoto,
   subscribeToAuthChanges,
   updateJobDetails,
+  uploadAndAttachJobPhoto,
 } from './lib/repository';
 import { isSupabaseConfigured, SUPABASE_ENV_MISSING_MESSAGE } from './lib/supabase';
 import { LandingPage } from './components/LandingPage';
@@ -232,7 +235,7 @@ export default function App() {
 
   const handleCreateJob = async (
     input: CreateJobInput,
-  ): Promise<{ ok: true } | { ok: false; error: string; limitReached?: boolean }> => {
+  ): Promise<{ ok: true; job: JobCard } | { ok: false; error: string; limitReached?: boolean }> => {
     if (!shop) return { ok: false, error: 'Login session expire ho gaya hai.' };
     const res = await createJobCard(shop, input);
     if (!res.ok) {
@@ -244,7 +247,42 @@ export default function App() {
     setJobs((prev) => [res.job, ...prev]);
     setShop((prev) => (prev ? { ...prev, nextJobNumber: res.nextJobNumber } : prev));
     void refreshMonthlyJobCount(shop.id);
-    return { ok: true };
+    return { ok: true, job: res.job };
+  };
+
+  const handleUploadJobPhoto = async (
+    jobId: string,
+    file: File,
+  ): Promise<{ ok: true; job: JobCard; signedUrl: string | null } | { ok: false; error: string }> => {
+    if (!shop) return { ok: false, error: 'Login session expire ho gaya hai.' };
+    const res = await uploadAndAttachJobPhoto(shop.id, jobId, file);
+    if (!res.ok) return res;
+    setJobs((prev) => prev.map((j) => (j.id === res.job.id ? res.job : j)));
+    return res;
+  };
+
+  const handleReplaceJobPhoto = async (
+    jobId: string,
+    file: File,
+  ): Promise<
+    | { ok: true; job: JobCard; signedUrl: string | null; warning?: string }
+    | { ok: false; error: string }
+  > => {
+    if (!shop) return { ok: false, error: 'Login session expire ho gaya hai.' };
+    const res = await replaceJobPhoto(shop.id, jobId, file);
+    if (!res.ok) return res;
+    setJobs((prev) => prev.map((j) => (j.id === res.job.id ? res.job : j)));
+    return res;
+  };
+
+  const handleDeleteJobPhoto = async (
+    jobId: string,
+  ): Promise<{ ok: true; job: JobCard } | { ok: false; error: string }> => {
+    if (!shop) return { ok: false, error: 'Login session expire ho gaya hai.' };
+    const res = await deleteJobPhoto(shop.id, jobId);
+    if (!res.ok) return res;
+    setJobs((prev) => prev.map((j) => (j.id === res.job.id ? res.job : j)));
+    return res;
   };
 
   const handleUpdateJob = async (
@@ -468,6 +506,9 @@ export default function App() {
           monthlyCountLoading={monthlyCountLoading}
           onNavigate={navigate}
           onCreateJob={handleCreateJob}
+          onUploadJobPhoto={handleUploadJobPhoto}
+          onReplaceJobPhoto={handleReplaceJobPhoto}
+          onDeleteJobPhoto={handleDeleteJobPhoto}
           onUpdateJob={handleUpdateJob}
           onAddDeliveredPayment={handleAddDeliveredPayment}
           onCancelJob={handleCancelJob}

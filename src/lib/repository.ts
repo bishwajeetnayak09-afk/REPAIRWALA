@@ -26,6 +26,15 @@ import {
 } from './supabase';
 import { fetchShopHasSuccessfulPayment } from './razorpayPayment';
 import { isEmailNotConfirmedError } from '../utils/passwordReset';
+import { prepareJobPhotoForUpload } from '../utils/imageCompression';
+import {
+  buildJobPhotoStoragePath,
+  extractJobPhotosStorageTarget,
+  JOB_PHOTOS_BUCKET,
+  normalizeStoredPhotoPath,
+  SIGNED_URL_TTL_SECONDS,
+  signedPhotoUrlCache,
+} from '../utils/photo';
 import {
   calculateJobBilling,
   canDeleteCustomerData,
@@ -272,9 +281,7 @@ function mapJobRow(row: Record<string, unknown>): JobCard {
     itemType,
     itemModel,
     problem: String(row.problem ?? ''),
-    photoDataUrl:
-      isDeleted || typeof row.photo_path !== 'string' || !row.photo_path ? null : row.photo_path,
-    photoFilename: null,
+    photoPath: isDeleted ? null : normalizeStoredPhotoPath(row.photo_path),
     estimatedCost,
     advancePaid: billing.advancePaid,
     finalCost,
@@ -543,6 +550,7 @@ export async function loginWithEmail(
 }
 
 export async function logoutShop(): Promise<void> {
+  signedPhotoUrlCache.clear();
   const supabase = getSupabaseClient();
   if (supabase) {
     await supabase.auth.signOut();
@@ -602,10 +610,9 @@ export async function listShopJobs(
     .order('created_at', { ascending: false });
 
   if (!orderedRes.error && orderedRes.data) {
-    return {
-      ok: true,
-      jobs: orderedRes.data.map((row) => mapJobRow(row as Record<string, unknown>)),
-    };
+    const jobs = orderedRes.data.map((row) => mapJobRow(row as Record<string, unknown>));
+    void batchSignJobPhotoUrls(jobs.map((j) => j.photoPath));
+    return { ok: true, jobs };
   }
 
   // Fallback query without order if table does not expose a created_at column
@@ -617,10 +624,9 @@ export async function listShopJobs(
     };
   }
 
-  return {
-    ok: true,
-    jobs: fallbackRes.data.map((row) => mapJobRow(row as Record<string, unknown>)),
-  };
+  const jobs = fallbackRes.data.map((row) => mapJobRow(row as Record<string, unknown>));
+  void batchSignJobPhotoUrls(jobs.map((j) => j.photoPath));
+  return { ok: true, jobs };
 }
 
 /**
@@ -1019,39 +1025,329 @@ export async function cancelJobCard(
   return { ok: true };
 }
 
+export async function batchSignJobPhotoUrls(
+  rawPaths: readonly (string | null | undefined)[],
+): Promise<Record<string, string>> {
+  const result: Record<string, string> = {};
+  const toFetchSet = new Set<string>();
+
+  for (const raw of rawPaths) {
+    const target = extractJobPhotosStorageTarget(raw);
+    if (!target || target.bucket !== JOB_PHOTOS_BUCKET) continue;
+    const cached = signedPhotoUrlCache.get(target.objectPath);
+    if (cached) {
+      result[target.objectPath] = cached;
+    } else {
+      toFetchSet.add(target.objectPath);
+    }
+  }
+
+  const toFetch = Array.from(toFetchSet);
+  if (toFetch.length === 0) return result;
+
+  const supabase = getSupabaseClient();
+  if (!supabase) return result;
+
+  const CHUNK_SIZE = 50;
+  for (let i = 0; i < toFetch.length; i += CHUNK_SIZE) {
+    const chunk = toFetch.slice(i, i + CHUNK_SIZE);
+    const { data, error } = await supabase.storage
+      .from(JOB_PHOTOS_BUCKET)
+      .createSignedUrls(chunk, SIGNED_URL_TTL_SECONDS);
+
+    if (error || !Array.isArray(data)) continue;
+    for (const item of data) {
+      if (item && typeof item.path === 'string' && typeof item.signedUrl === 'string' && item.signedUrl) {
+        signedPhotoUrlCache.set(item.path, item.signedUrl, SIGNED_URL_TTL_SECONDS);
+        result[item.path] = item.signedUrl;
+      }
+    }
+  }
+
+  return result;
+}
+
+export async function getJobPhotoSignedUrl(
+  photoPath: string | null | undefined,
+  options?: { forceRefresh?: boolean },
+): Promise<{ ok: true; signedUrl: string } | { ok: false; error: string }> {
+  const target = extractJobPhotosStorageTarget(photoPath);
+  if (!target) {
+    return { ok: false, error: 'Photo path valid nahi hai.' };
+  }
+
+  if (options?.forceRefresh) {
+    signedPhotoUrlCache.invalidate(target.objectPath);
+  } else {
+    const cached = signedPhotoUrlCache.get(target.objectPath);
+    if (cached) {
+      return { ok: true, signedUrl: cached };
+    }
+  }
+
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
+  const { data, error } = await supabase.storage
+    .from(target.bucket)
+    .createSignedUrl(target.objectPath, SIGNED_URL_TTL_SECONDS);
+
+  if (error || !data?.signedUrl) {
+    return {
+      ok: false,
+      error: error?.message || 'Photo load karne ke liye signed URL nahi ban paya.',
+    };
+  }
+
+  signedPhotoUrlCache.set(target.objectPath, data.signedUrl, SIGNED_URL_TTL_SECONDS);
+  return { ok: true, signedUrl: data.signedUrl };
+}
+
+export async function uploadAndAttachJobPhoto(
+  shopId: string,
+  jobId: string,
+  file: File,
+): Promise<{ ok: true; job: JobCard; signedUrl: string | null } | { ok: false; error: string }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
+  const existingRes = await supabase
+    .from('jobs')
+    .select('id, status, customer_data_deleted_at')
+    .eq('id', jobId)
+    .eq('shop_id', shopId)
+    .maybeSingle();
+
+  if (existingRes.error) {
+    return { ok: false, error: existingRes.error.message || 'Job verify nahi ho paya.' };
+  }
+  if (!existingRes.data) {
+    return { ok: false, error: 'Job card nahi mila.' };
+  }
+
+  const existingRow = existingRes.data as Record<string, unknown>;
+  const lockCheck = canMutateJobUpdate(
+    typeof existingRow.status === 'string' ? existingRow.status : '',
+    typeof existingRow.customer_data_deleted_at === 'string'
+      ? existingRow.customer_data_deleted_at
+      : null,
+  );
+  if (!lockCheck.ok) return lockCheck;
+
+  const prep = await prepareJobPhotoForUpload(file);
+  if (!prep.ok) return prep;
+
+  const pathRes = buildJobPhotoStoragePath(shopId, jobId, prep.photo.ext);
+  if (!pathRes.ok) return pathRes;
+
+  const uploadRes = await supabase.storage
+    .from(JOB_PHOTOS_BUCKET)
+    .upload(pathRes.path, prep.photo.blob, {
+      contentType: prep.photo.contentType,
+      upsert: false,
+      cacheControl: '3600',
+    });
+
+  if (uploadRes.error) {
+    return {
+      ok: false,
+      error: uploadRes.error.message || 'Photo upload nahi ho paya. Dobara try karein.',
+    };
+  }
+
+  const updateRes = await supabase
+    .from('jobs')
+    .update({ photo_path: pathRes.path })
+    .eq('id', jobId)
+    .eq('shop_id', shopId)
+    .is('customer_data_deleted_at', null)
+    .select('*')
+    .maybeSingle();
+
+  if (updateRes.error || !updateRes.data) {
+    await supabase.storage.from(JOB_PHOTOS_BUCKET).remove([pathRes.path]);
+    return {
+      ok: false,
+      error:
+        updateRes.error?.message ||
+        'Photo upload hua lekin job card me link save nahi ho paya. Dobara try karein.',
+    };
+  }
+
+  const mapped = mapJobRow(updateRes.data as Record<string, unknown>);
+  const signedRes = await getJobPhotoSignedUrl(mapped.photoPath, { forceRefresh: true });
+  return {
+    ok: true,
+    job: mapped,
+    signedUrl: signedRes.ok ? signedRes.signedUrl : null,
+  };
+}
+
+export async function replaceJobPhoto(
+  shopId: string,
+  jobId: string,
+  file: File,
+): Promise<
+  | { ok: true; job: JobCard; signedUrl: string | null; warning?: string }
+  | { ok: false; error: string }
+> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
+  const existingRes = await supabase
+    .from('jobs')
+    .select('id, status, photo_path, customer_data_deleted_at')
+    .eq('id', jobId)
+    .eq('shop_id', shopId)
+    .maybeSingle();
+
+  if (existingRes.error) {
+    return { ok: false, error: existingRes.error.message || 'Job verify nahi ho paya.' };
+  }
+  if (!existingRes.data) {
+    return { ok: false, error: 'Job card nahi mila.' };
+  }
+
+  const existingRow = existingRes.data as Record<string, unknown>;
+  const lockCheck = canMutateJobUpdate(
+    typeof existingRow.status === 'string' ? existingRow.status : '',
+    typeof existingRow.customer_data_deleted_at === 'string'
+      ? existingRow.customer_data_deleted_at
+      : null,
+  );
+  if (!lockCheck.ok) return lockCheck;
+
+  const oldPhotoPath = normalizeStoredPhotoPath(existingRow.photo_path);
+
+  const prep = await prepareJobPhotoForUpload(file);
+  if (!prep.ok) return prep;
+
+  const pathRes = buildJobPhotoStoragePath(shopId, jobId, prep.photo.ext);
+  if (!pathRes.ok) return pathRes;
+
+  const uploadRes = await supabase.storage
+    .from(JOB_PHOTOS_BUCKET)
+    .upload(pathRes.path, prep.photo.blob, {
+      contentType: prep.photo.contentType,
+      upsert: false,
+      cacheControl: '3600',
+    });
+
+  if (uploadRes.error) {
+    return {
+      ok: false,
+      error: uploadRes.error.message || 'Naya photo upload nahi ho paya. Purana photo safe hai.',
+    };
+  }
+
+  const updateRes = await supabase
+    .from('jobs')
+    .update({ photo_path: pathRes.path })
+    .eq('id', jobId)
+    .eq('shop_id', shopId)
+    .is('customer_data_deleted_at', null)
+    .select('*')
+    .maybeSingle();
+
+  if (updateRes.error || !updateRes.data) {
+    await supabase.storage.from(JOB_PHOTOS_BUCKET).remove([pathRes.path]);
+    return {
+      ok: false,
+      error:
+        updateRes.error?.message ||
+        'Naya photo job card me update nahi ho paya. Purana photo safe hai.',
+    };
+  }
+
+  let warning: string | undefined;
+  if (oldPhotoPath && oldPhotoPath !== pathRes.path) {
+    const delOldRes = await removeStoredJobPhoto(supabase, oldPhotoPath);
+    if (!delOldRes.ok) {
+      warning = `Naya photo save ho gaya, lekin purana storage file clean nahi ho paya: ${delOldRes.error}`;
+    }
+  }
+
+  const mapped = mapJobRow(updateRes.data as Record<string, unknown>);
+  const signedRes = await getJobPhotoSignedUrl(mapped.photoPath, { forceRefresh: true });
+  return {
+    ok: true,
+    job: mapped,
+    signedUrl: signedRes.ok ? signedRes.signedUrl : null,
+    ...(warning ? { warning } : {}),
+  };
+}
+
+export async function deleteJobPhoto(
+  shopId: string,
+  jobId: string,
+): Promise<{ ok: true; job: JobCard } | { ok: false; error: string }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
+  const existingRes = await supabase
+    .from('jobs')
+    .select('id, status, photo_path, customer_data_deleted_at')
+    .eq('id', jobId)
+    .eq('shop_id', shopId)
+    .maybeSingle();
+
+  if (existingRes.error) {
+    return { ok: false, error: existingRes.error.message || 'Job verify nahi ho paya.' };
+  }
+  if (!existingRes.data) {
+    return { ok: false, error: 'Job card nahi mila.' };
+  }
+
+  const existingRow = existingRes.data as Record<string, unknown>;
+  const lockCheck = canMutateJobUpdate(
+    typeof existingRow.status === 'string' ? existingRow.status : '',
+    typeof existingRow.customer_data_deleted_at === 'string'
+      ? existingRow.customer_data_deleted_at
+      : null,
+  );
+  if (!lockCheck.ok) return lockCheck;
+
+  const currentPhotoPath = normalizeStoredPhotoPath(existingRow.photo_path);
+  if (currentPhotoPath) {
+    const storageRemoveRes = await removeStoredJobPhoto(supabase, currentPhotoPath);
+    if (!storageRemoveRes.ok) {
+      return storageRemoveRes;
+    }
+  }
+
+  const updateRes = await supabase
+    .from('jobs')
+    .update({ photo_path: null })
+    .eq('id', jobId)
+    .eq('shop_id', shopId)
+    .is('customer_data_deleted_at', null)
+    .select('*')
+    .maybeSingle();
+
+  if (updateRes.error || !updateRes.data) {
+    return {
+      ok: false,
+      error: updateRes.error?.message || 'Job card se photo remove nahi ho paya.',
+    };
+  }
+
+  signedPhotoUrlCache.invalidate(currentPhotoPath);
+  return {
+    ok: true,
+    job: mapJobRow(updateRes.data as Record<string, unknown>),
+  };
+}
+
 async function removeStoredJobPhoto(
   supabase: NonNullable<ReturnType<typeof getSupabaseClient>>,
   photoPath: string | null | undefined,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  if (!photoPath || typeof photoPath !== 'string') return { ok: true };
-  const trimmed = photoPath.trim();
-  // Inline data:image/* values live directly in photo_path and are erased when photo_path is set to null
-  if (!trimmed || /^data:image\//i.test(trimmed)) return { ok: true };
+  const target = extractJobPhotosStorageTarget(photoPath);
+  if (!target) return { ok: true };
 
-  let bucket = '';
-  let objectPath = '';
-  const urlMatch = trimmed.match(
-    /\/storage\/v1\/object\/(?:public|sign|authenticated)\/([^/?#]+)\/([^?#]+)/i,
-  );
+  signedPhotoUrlCache.invalidate(target.objectPath);
 
-  if (urlMatch) {
-    bucket = decodeURIComponent(urlMatch[1]);
-    objectPath = decodeURIComponent(urlMatch[2]);
-  } else {
-    const cleanRel = trimmed.replace(/^\/+/, '');
-    const slashIdx = cleanRel.indexOf('/');
-    if (slashIdx > 0) {
-      bucket = cleanRel.slice(0, slashIdx);
-      objectPath = cleanRel.slice(slashIdx + 1);
-    } else {
-      bucket = 'job-photos';
-      objectPath = cleanRel;
-    }
-  }
-
-  if (!bucket || !objectPath) return { ok: true };
-
-  const { error } = await supabase.storage.from(bucket).remove([objectPath]);
+  const { error } = await supabase.storage.from(target.bucket).remove([target.objectPath]);
   if (error && !/not found|no such/i.test(error.message || '')) {
     return {
       ok: false,
@@ -1176,8 +1472,7 @@ export async function deleteJobCard(
       ...mapJobRow(updateRes.data as Record<string, unknown>),
       customerName: '',
       customerPhone: '',
-      photoDataUrl: null,
-      photoFilename: null,
+      photoPath: null,
       customerDataDeletedAt:
         typeof (updateRes.data as Record<string, unknown>).customer_data_deleted_at === 'string'
           ? String((updateRes.data as Record<string, unknown>).customer_data_deleted_at)
