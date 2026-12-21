@@ -134,6 +134,8 @@ export function formatJobCode(sequenceNumber: number): string {
   return `JOB-${safeNum}`;
 }
 
+export const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000; // Fixed Asia/Kolkata (UTC+5:30)
+
 /** Returns local calendar date in YYYY-MM-DD format (avoids UTC offset shifting IST dates). */
 export function getLocalTodayIso(date: Date = new Date()): string {
   const y = date.getFullYear();
@@ -142,10 +144,27 @@ export function getLocalTodayIso(date: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
+/** Returns Asia/Kolkata (IST, UTC+5:30) calendar date in YYYY-MM-DD format. */
+export function getIstTodayIso(nowMs: number = Date.now()): string {
+  const shifted = new Date(nowMs + IST_OFFSET_MS);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(shifted.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/** Converts an ISO timestamp string to an Asia/Kolkata (IST, UTC+5:30) YYYY-MM-DD calendar date. */
+export function toIstDateIso(iso: string | null | undefined): string {
+  if (!iso || typeof iso !== 'string' || !iso.trim()) return '';
+  const parsedMs = Date.parse(iso);
+  if (Number.isNaN(parsedMs)) return '';
+  return getIstTodayIso(parsedMs);
+}
+
 /** Returns true when deliveryDate has passed and the job is not yet Delivered (and not anonymised). */
 export function isJobOverdue(
   job: Pick<JobCard, 'deliveryDate' | 'status' | 'customerDataDeletedAt'>,
-  todayIsoDate: string = getLocalTodayIso(),
+  todayIsoDate: string = getIstTodayIso(),
 ): boolean {
   if (isJobAnonymized(job)) return false;
   const normalizedStatus = typeof job.status === 'string' ? job.status.trim().toLowerCase() : '';
@@ -703,8 +722,11 @@ export function buildWhatsAppUrl(job: JobCard, shopName: string, mode: 'status' 
       `Total Bill: ${formatINR(billing.totalCost)}`,
       `Advance Jama: ${formatINR(billing.advancePaid)}`,
       balanceLine,
+      trackUrl ? `Live Status: ${trackUrl}` : '',
       `Kripya baki payment clear karein. Dhanyawad.`,
-    ].join('\n');
+    ]
+      .filter(Boolean)
+      .join('\n');
   } else if (job.status === 'Ready') {
     message = [
       `Namaste ${safeCustomer} ji,`,
@@ -739,7 +761,7 @@ export function buildWhatsAppUrl(job: JobCard, shopName: string, mode: 'status' 
 }
 
 /** Computes accurate dashboard KPI metrics straight from job records (always recalculates billing) */
-export function computeDashboardStats(jobs: readonly JobCard[], todayIsoDate: string) {
+export function computeDashboardStats(jobs: readonly JobCard[], todayIsoDate: string = getIstTodayIso()) {
   let todayCount = 0;
   let pendingCount = 0;
   let repairingCount = 0;
@@ -749,7 +771,7 @@ export function computeDashboardStats(jobs: readonly JobCard[], todayIsoDate: st
   let totalRevenueCollected = 0;
 
   for (const job of jobs) {
-    if (job.createdAt.slice(0, 10) === todayIsoDate) todayCount += 1;
+    if (toIstDateIso(job.createdAt) === todayIsoDate) todayCount += 1;
     if (job.status === 'Pending') pendingCount += 1;
     else if (job.status === 'Repairing') repairingCount += 1;
     else if (job.status === 'Ready') readyCount += 1;
@@ -844,7 +866,6 @@ export function formatPlanExpiryDate(planExpiresAt: string | null | undefined): 
   });
 }
 
-export const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000; // Fixed Asia/Kolkata (UTC+5:30)
 
 /**
  * Computes UTC ISO boundaries [startIso, endIso) for the current Asia/Kolkata (IST) calendar month.

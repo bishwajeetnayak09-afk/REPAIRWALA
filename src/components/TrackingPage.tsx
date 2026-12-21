@@ -336,12 +336,14 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({ onNavigate }) => {
                     {result.deliveryDate || '—'}
                   </p>
                 </div>
-                <div className="sm:text-right">
-                  <p className="text-xs text-[#9b9ba8]">Balance Due (Baki Paisa)</p>
-                  <p className="font-mono text-lg font-bold text-violet-200 mt-1 tabular-nums">
-                    {formatINR(result.balanceAmount ?? 0)}
-                  </p>
-                </div>
+                {result.status !== 'Cancelled' && (
+                  <div className="sm:text-right">
+                    <p className="text-xs text-[#9b9ba8]">Balance Due (Baki Paisa)</p>
+                    <p className="font-mono text-lg font-bold text-violet-200 mt-1 tabular-nums">
+                      {formatINR(result.balanceAmount ?? 0)}
+                    </p>
+                  </div>
+                )}
               </div>
             )}
 

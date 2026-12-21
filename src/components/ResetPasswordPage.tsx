@@ -192,7 +192,7 @@ export const ResetPasswordPage: React.FC<ResetPasswordPageProps> = ({
   };
 
   return (
-    <div className="relative min-h-screen bg-[#050507] text-[#F5F5F7] flex flex-col justify-center px-4 sm:px-6 py-8 sm:py-12 overflow-x-hidden">
+    <div className="relative min-h-screen bg-[var(--rw-bg)] text-[var(--rw-text)] flex flex-col justify-center px-4 sm:px-6 py-8 sm:py-12 overflow-x-hidden">
       {/* Layered dark ambient backdrop: subtle grid, grain, violet + deep blue orbs */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 rw-auth-grid" />
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 rw-grain opacity-[0.14]" />
@@ -209,7 +209,7 @@ export const ResetPasswordPage: React.FC<ResetPasswordPageProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('/')}
-          className="inline-flex items-center gap-2 text-sm font-medium text-[#b4b4c4] hover:text-white transition mb-6 min-h-[44px] pr-3 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 cursor-pointer"
+          className="inline-flex items-center gap-2 text-sm font-medium text-[var(--rw-muted)] hover:text-white transition mb-6 min-h-[44px] pr-3 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 cursor-pointer"
         >
           <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>Back to Home</span>
@@ -226,7 +226,7 @@ export const ResetPasswordPage: React.FC<ResetPasswordPageProps> = ({
               RepairWala
             </span>
           </div>
-          <p className="mt-2 text-xs sm:text-sm font-medium tracking-wide text-[#a8a8b8]">
+          <p className="mt-2 text-xs sm:text-sm font-medium tracking-wide text-[var(--rw-muted)]">
             Dukaan ka digital register
           </p>
         </div>
@@ -241,7 +241,7 @@ export const ResetPasswordPage: React.FC<ResetPasswordPageProps> = ({
               <h1 className="font-display text-2xl sm:text-[28px] font-bold tracking-tight text-white">
                 Set new password
               </h1>
-              <p className="text-sm text-[#a8a8b8] mt-1.5 leading-relaxed">
+              <p className="text-sm text-[var(--rw-muted)] mt-1.5 leading-relaxed">
                 Apne shop account ke liye naya password choose karein.
               </p>
             </div>
@@ -314,7 +314,7 @@ export const ResetPasswordPage: React.FC<ResetPasswordPageProps> = ({
             <form onSubmit={handleSubmit} noValidate className="space-y-4">
               <div>
                 <label htmlFor="reset-new-password" className="block text-xs font-medium text-[#c8c8d4] mb-1.5">
-                  New password * <span className="text-[#8e8ea0]">(min 6 chars)</span>
+                  New password * <span className="text-[var(--rw-muted)]">(min 6 chars)</span>
                 </label>
                 <input
                   id="reset-new-password"
@@ -327,7 +327,7 @@ export const ResetPasswordPage: React.FC<ResetPasswordPageProps> = ({
                     if (error) setError(null);
                   }}
                   placeholder="••••••••"
-                  className="w-full min-h-[48px] rounded-2xl border border-white/15 bg-[#06060b]/90 px-4 text-sm text-white placeholder:text-[#666678] transition focus:border-violet-400 focus:ring-2 focus:ring-violet-500/30 focus:outline-none disabled:opacity-50"
+                  className="w-full min-h-[48px] rounded-2xl border border-white/15 bg-[#06060b]/90 px-4 text-sm text-white placeholder:text-[var(--rw-placeholder)] transition focus:border-violet-400 focus:ring-2 focus:ring-violet-500/30 focus:outline-none disabled:opacity-50"
                 />
               </div>
 
@@ -346,7 +346,7 @@ export const ResetPasswordPage: React.FC<ResetPasswordPageProps> = ({
                     if (error) setError(null);
                   }}
                   placeholder="••••••••"
-                  className="w-full min-h-[48px] rounded-2xl border border-white/15 bg-[#06060b]/90 px-4 text-sm text-white placeholder:text-[#666678] transition focus:border-violet-400 focus:ring-2 focus:ring-violet-500/30 focus:outline-none disabled:opacity-50"
+                  className="w-full min-h-[48px] rounded-2xl border border-white/15 bg-[#06060b]/90 px-4 text-sm text-white placeholder:text-[var(--rw-placeholder)] transition focus:border-violet-400 focus:ring-2 focus:ring-violet-500/30 focus:outline-none disabled:opacity-50"
                 />
               </div>
 

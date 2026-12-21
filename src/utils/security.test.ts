@@ -27,6 +27,7 @@ import {
   formatFreePlanUsage,
   formatIstDateTime,
   getIstMonthBoundsIso,
+  getIstTodayIso,
   isFreeJobLimitReachedError,
   isProPlanActive,
   isProPlanActiveForQuota,
@@ -39,6 +40,7 @@ import {
   recordFailedAttempt,
   recordTrackFailedAttempt,
   sanitizeText,
+  toIstDateIso,
   validateAdvanceWithinTotal,
   validateCancelReason,
   validateCreateJobInput,
@@ -947,3 +949,62 @@ test('Phase 3 Review Box validateReviewInput enforces integer rating 1-5 and opt
 
   assert.equal(validateReviewInput(4, 'a'.repeat(501)).ok, false);
 });
+
+test('Phase 4 todayCount respects Asia/Kolkata (IST) midnight boundary and WhatsApp khata URL handles phone/tracking/privacy', () => {
+  // 2026-12-20T18:30:00.000Z === 2026-12-21 00:00:00 IST
+  assert.equal(getIstTodayIso(Date.parse('2026-12-20T18:29:59.999Z')), '2026-12-20');
+  assert.equal(getIstTodayIso(Date.parse('2026-12-20T18:30:00.000Z')), '2026-12-21');
+  assert.equal(toIstDateIso('2026-12-20T20:00:00.000Z'), '2026-12-21');
+  assert.equal(toIstDateIso('invalid-iso'), '');
+
+  const lateUtcJob: JobCard = {
+    id: 'j-ist-1',
+    shopId: 's1',
+    jobCode: 'JOB-8X4K2P',
+    customerName: 'Raju',
+    customerPhone: '09876543210',
+    itemType: 'Motor',
+    itemModel: '1HP',
+    problem: 'Rewinding',
+    photoDataUrl: null,
+    photoFilename: null,
+    estimatedCost: 1200,
+    advancePaid: 400,
+    finalCost: 1200,
+    balanceAmount: 800,
+    status: 'Ready',
+    deliveryDate: '2026-12-22',
+    dpdpConsent: true,
+    dpdpConsentAt: '2026-12-20T20:00:00.000Z',
+    customerDataDeletedAt: null,
+    notes: '',
+    delivered_at: null,
+    cancelled_at: null,
+    cancel_reason: 'Private shop note never shared',
+    createdAt: '2026-12-20T20:00:00.000Z', // 01:30 AM IST on 2026-12-21
+    updatedAt: '2026-12-20T20:00:00.000Z',
+  };
+
+  assert.equal(computeDashboardStats([lateUtcJob], '2026-12-20').todayCount, 0);
+  assert.equal(computeDashboardStats([lateUtcJob], '2026-12-21').todayCount, 1);
+
+  const prevWindow = (globalThis as { window?: { location: { origin: string } } }).window;
+  (globalThis as { window?: { location: { origin: string } } }).window = {
+    location: { origin: 'https://repairwala.bishwajeetnayak09.workers.dev' },
+  };
+  try {
+    const khataUrl = buildWhatsAppUrl(lateUtcJob, 'Balaji Motors', 'khata');
+    assert.ok(khataUrl.startsWith('https://wa.me/919876543210?text='));
+    const decoded = decodeURIComponent(khataUrl);
+    assert.ok(decoded.includes('https://repairwala.bishwajeetnayak09.workers.dev/track?id=JOB-8X4K2P'));
+    assert.ok(decoded.includes('800'));
+    assert.equal(decoded.includes('Private shop note'), false);
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  }
+});
+

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronRight,
   IndianRupee,
@@ -10,6 +10,7 @@ import {
   Search,
   Settings,
   Wrench,
+  X,
 } from 'lucide-react';
 import type {
   AppRoute,
@@ -35,7 +36,7 @@ import {
   formatINR,
   formatPlanExpiryDate,
   getIstMonthBoundsIso,
-  getLocalTodayIso,
+  getIstTodayIso,
   isJobAnonymized,
   isJobOverdue,
   isProPlanActiveForQuota,
@@ -123,6 +124,86 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const [monthlyProfitLoading, setMonthlyProfitLoading] = useState(true);
   const [monthlyProfitError, setMonthlyProfitError] = useState(false);
   const profitReqIdRef = useRef(0);
+  const tabContainerRef = useRef<HTMLDivElement | null>(null);
+  const tabRefs = useRef<Partial<Record<StatusFilter, HTMLButtonElement | null>>>({});
+  const hasMeasuredTabsRef = useRef(false);
+  const prevStatusFilterRef = useRef<StatusFilter>(statusFilter);
+  const [tabPill, setTabPill] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    ready: boolean;
+    animate: boolean;
+  }>({
+    left: 0,
+    top: 0,
+    width: 0,
+    height: 0,
+    ready: false,
+    animate: false,
+  });
+
+  useLayoutEffect(() => {
+    const isJobsView = route === '/dashboard/jobs' && !selectedJobId;
+    if (!isJobsView) {
+      hasMeasuredTabsRef.current = false;
+      prevStatusFilterRef.current = statusFilter;
+      setTabPill((prev) => (prev.ready || prev.animate ? { ...prev, ready: false, animate: false } : prev));
+      return;
+    }
+
+    const container = tabContainerRef.current;
+    const activeBtn = tabRefs.current[statusFilter];
+    if (!container || !activeBtn) return;
+
+    const measure = (shouldAnimate: boolean) => {
+      const containerRect = container.getBoundingClientRect();
+      const btnRect = activeBtn.getBoundingClientRect();
+      const left = btnRect.left - containerRect.left - container.clientLeft + container.scrollLeft;
+      const top = btnRect.top - containerRect.top - container.clientTop + container.scrollTop;
+      setTabPill({
+        left,
+        top,
+        width: btnRect.width,
+        height: btnRect.height,
+        ready: true,
+        animate: shouldAnimate,
+      });
+    };
+
+    const isTabSwitch =
+      hasMeasuredTabsRef.current && prevStatusFilterRef.current !== statusFilter;
+    measure(isTabSwitch);
+    hasMeasuredTabsRef.current = true;
+    prevStatusFilterRef.current = statusFilter;
+
+    const handleResize = () => measure(false);
+    window.addEventListener('resize', handleResize);
+
+    let lastContainerSize = `${container.clientWidth}x${container.clientHeight}`;
+    let lastBtnSize = `${activeBtn.offsetWidth}x${activeBtn.offsetHeight}`;
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        const nextContainerSize = `${container.clientWidth}x${container.clientHeight}`;
+        const nextBtnSize = `${activeBtn.offsetWidth}x${activeBtn.offsetHeight}`;
+        if (nextContainerSize === lastContainerSize && nextBtnSize === lastBtnSize) {
+          return;
+        }
+        lastContainerSize = nextContainerSize;
+        lastBtnSize = nextBtnSize;
+        measure(false);
+      });
+      resizeObserver.observe(container);
+      resizeObserver.observe(activeBtn);
+    }
+
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      resizeObserver?.disconnect();
+    };
+  }, [route, selectedJobId, statusFilter]);
 
   useEffect(() => {
     const reqId = profitReqIdRef.current + 1;
@@ -167,7 +248,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     };
   }, [shopId, jobs, selectedJobId, route]);
 
-  const todayIso = getLocalTodayIso();
+  const todayIso = getIstTodayIso();
   const stats = useMemo(() => computeDashboardStats(jobs, todayIso), [jobs, todayIso]);
 
   const quotaProActive = isProPlanActiveForQuota(shop.plan, shop.planExpiresAt);
@@ -385,6 +466,10 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
             </div>
           )}
 
+          <div
+            key={selectedJob ? `job-${selectedJob.id}` : route}
+            className="rw-view-enter"
+          >
           {selectedJob ? (
             <JobDetailView
               shop={shop}
@@ -552,9 +637,9 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
 
               {/* Search + Status Filter Tabs */}
               <div className="flex flex-col md:flex-row gap-3">
-                <div className="relative flex-1">
+                <div className="relative flex-1 rw-search-wrap">
                   <Search
-                    className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-[#7d7d8c]"
+                    className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-[#7d7d8c]"
                     aria-hidden="true"
                   />
                   <label htmlFor="jobs-search" className="sr-only">
@@ -566,24 +651,51 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Naam, phone number ya Job ID search karo..."
-                    className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 pl-11 pr-4 text-sm text-white placeholder:text-[#6e6e7d] focus:border-violet-400 focus:outline-none"
+                    className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 pl-11 pr-10 text-sm text-white placeholder:text-[#6e6e7d] transition-colors focus:border-violet-400 focus:ring-2 focus:ring-violet-500/25 focus:outline-none"
                   />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      aria-label="Clear search"
+                      onClick={() => setSearchQuery('')}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#9b9ba8] hover:text-white hover:bg-white/10 transition cursor-pointer"
+                    >
+                      <X className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
                 <div
-                  className="flex items-center gap-1 overflow-x-auto rounded-2xl border border-white/10 bg-white/[0.03] p-1"
+                  ref={tabContainerRef}
+                  className="relative flex items-center gap-1 overflow-x-auto rounded-2xl border border-white/10 bg-white/[0.03] p-1"
                   role="tablist"
                   aria-label="Filter jobs by status"
                 >
+                  {tabPill.ready && (
+                    <span
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute left-0 top-0 rounded-xl bg-white ${
+                        tabPill.animate ? 'rw-tab-pill' : ''
+                      }`}
+                      style={{
+                        transform: `translateX(${tabPill.left}px) translateY(${tabPill.top}px)`,
+                        width: `${tabPill.width}px`,
+                        height: `${tabPill.height}px`,
+                      }}
+                    />
+                  )}
                   {(['All', ...JOB_STATUS_ORDER, 'Cancelled'] as StatusFilter[]).map((tab) => (
                     <button
                       key={tab}
+                      ref={(el) => {
+                        tabRefs.current[tab] = el;
+                      }}
                       type="button"
                       role="tab"
                       aria-selected={statusFilter === tab}
                       onClick={() => setStatusFilter(tab)}
-                      className={`min-h-[38px] px-3.5 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 transition cursor-pointer ${
+                      className={`relative z-10 min-h-[38px] px-3.5 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 transition cursor-pointer ${
                         statusFilter === tab
-                          ? 'bg-white text-[#050507]'
+                          ? 'bg-transparent text-[#050507]'
                           : 'text-[#a1a1b0] hover:text-white'
                       }`}
                     >
@@ -880,6 +992,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               )}
             </div>
           )}
+          </div>
         </div>
       </main>
 

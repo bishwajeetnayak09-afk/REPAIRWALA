@@ -3,6 +3,22 @@ import { createPortal } from 'react-dom';
 import { Printer, X } from 'lucide-react';
 import type { JobCard, ShopProfile } from '../types/domain';
 import { calculateJobBilling, formatINR, isJobAnonymized } from '../utils/security';
+import { LogoMark } from './LogoMark';
+
+function getShopInitials(shopName: string): string {
+  const words = shopName
+    .trim()
+    .split(/\s+/)
+    .map((w) => w.replace(/[^a-zA-Z0-9]/g, ''))
+    .filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0][0]}${words[1][0]}`.toUpperCase();
+  }
+  if (words.length === 1) {
+    return words[0].slice(0, 2).toUpperCase();
+  }
+  return 'RW';
+}
 
 interface PrintableBillModalProps {
   shop: ShopProfile;
@@ -32,6 +48,7 @@ export const PrintableBillModal: React.FC<PrintableBillModalProps> = ({
   const shopNameDisplay = shop.shopName?.trim() || 'Apni Dukaan Ka Naam';
   const shopPhoneDisplay = shop.phone?.trim() ? `+91 ${shop.phone.trim()}` : '';
   const shopAddressDisplay = shop.address?.trim() || '';
+  const shopInitials = getShopInitials(shopNameDisplay);
 
   useEffect(() => {
     document.body.classList.add('rw-bill-modal-open');
@@ -90,28 +107,42 @@ export const PrintableBillModal: React.FC<PrintableBillModalProps> = ({
 
         {/* Pure White / Crisp Black Printable Bill Sheet */}
         <div className="rw-printable-bill-sheet rounded-2xl bg-white text-black p-6 sm:p-9 shadow-2xl border border-neutral-200">
-          {/* Shop Header */}
+          {/* Dual-Logo Shop + RepairWala Header */}
           <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 border-b-2 border-black pb-5">
-            <div>
-              <h2
-                id="bill-modal-title"
-                className="font-display text-2xl sm:text-3xl font-black tracking-tight text-black"
+            <div className="flex items-start gap-3.5">
+              <div
+                aria-hidden="true"
+                className="h-12 w-12 rounded-xl border-2 border-neutral-900 bg-neutral-100 text-neutral-950 font-display font-black text-base tracking-tight flex items-center justify-center shrink-0 select-none"
               >
-                {shopNameDisplay}
-              </h2>
-              {shopAddressDisplay && (
-                <p className="text-xs sm:text-sm text-neutral-700 mt-1 max-w-sm">
-                  {shopAddressDisplay}
-                </p>
-              )}
-              {shopPhoneDisplay && (
-                <p className="font-mono text-xs sm:text-sm text-neutral-800 mt-1">
-                  Phone: {shopPhoneDisplay}
-                </p>
-              )}
+                {shopInitials}
+              </div>
+              <div>
+                <h2
+                  id="bill-modal-title"
+                  className="font-display text-2xl sm:text-3xl font-black tracking-tight text-black"
+                >
+                  {shopNameDisplay}
+                </h2>
+                {shopAddressDisplay && (
+                  <p className="text-xs sm:text-sm text-neutral-700 mt-1 max-w-sm">
+                    {shopAddressDisplay}
+                  </p>
+                )}
+                {shopPhoneDisplay && (
+                  <p className="font-mono text-xs sm:text-sm text-neutral-800 mt-1">
+                    Phone: {shopPhoneDisplay}
+                  </p>
+                )}
+              </div>
             </div>
 
             <div className="sm:text-right space-y-1">
+              <div className="inline-flex sm:justify-end items-center gap-1.5 rounded-md border border-neutral-300 bg-neutral-50 px-2 py-0.5 mb-1">
+                <LogoMark size={18} className="shrink-0" />
+                <span className="text-[11px] font-bold tracking-tight text-neutral-900">
+                  RepairWala
+                </span>
+              </div>
               <p className="text-[11px] font-bold uppercase tracking-wider text-neutral-600">
                 Repair Job Bill
               </p>

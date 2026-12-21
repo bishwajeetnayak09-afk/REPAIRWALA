@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
@@ -48,6 +48,8 @@ import {
   validateJobExpenseInput,
 } from '../utils/security';
 import { PrintableBillModal } from './PrintableBillModal';
+import { AsyncProgressButton, type ButtonProgressState } from './AsyncProgressButton';
+import { HoldToConfirmDeleteButton } from './HoldToConfirmDeleteButton';
 
 interface JobDetailViewProps {
   shop: ShopProfile;
@@ -127,6 +129,17 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
   } | null>(null);
   const [reviewLoading, setReviewLoading] = useState(false);
   const [reviewFetchError, setReviewFetchError] = useState<string | null>(null);
+  const [saveBtnState, setSaveBtnState] = useState<ButtonProgressState>('idle');
+  const [expenseBtnState, setExpenseBtnState] = useState<ButtonProgressState>('idle');
+  const saveResetTimerRef = useRef<number | null>(null);
+  const expenseResetTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (saveResetTimerRef.current !== null) window.clearTimeout(saveResetTimerRef.current);
+      if (expenseResetTimerRef.current !== null) window.clearTimeout(expenseResetTimerRef.current);
+    };
+  }, []);
 
   // Keep form synced whenever user opens a different job card or job status/fields update
   useEffect(() => {
@@ -315,6 +328,7 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
     }
 
     setSaving(true);
+    setSaveBtnState('loading');
     const res = await onUpdate(job.id, {
       status,
       finalCost: parsedFinal,
@@ -326,7 +340,14 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
     setConfirmDeliveredMode(null);
     if (res.ok) {
       setFeedback({ type: 'ok', text: 'Job card update ho gaya. Balance auto-recalculated hai.' });
+      setSaveBtnState('success');
+      if (saveResetTimerRef.current !== null) window.clearTimeout(saveResetTimerRef.current);
+      saveResetTimerRef.current = window.setTimeout(() => {
+        setSaveBtnState('idle');
+        saveResetTimerRef.current = null;
+      }, 1200);
     } else {
+      setSaveBtnState('idle');
       setFeedback({ type: 'err', text: res.error });
     }
   };
@@ -499,14 +520,22 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
       return;
     }
     setAddingExpense(true);
+    setExpenseBtnState('loading');
     const res = await addJobExpense(job.id, shop.id, check.label, check.amount);
     setAddingExpense(false);
     if (!res.ok) {
+      setExpenseBtnState('idle');
       setExpenseFormError(res.error);
       return;
     }
     setExpenseLabel('');
     setExpenseAmount('');
+    setExpenseBtnState('success');
+    if (expenseResetTimerRef.current !== null) window.clearTimeout(expenseResetTimerRef.current);
+    expenseResetTimerRef.current = window.setTimeout(() => {
+      setExpenseBtnState('idle');
+      expenseResetTimerRef.current = null;
+    }, 1100);
     await refreshExpensesFromServer();
   };
 
@@ -695,12 +724,14 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
                 {formatINR(liveBilling.advancePaid)}
               </span>
             </div>
-            <div className="flex items-center justify-between border-t border-white/10 pt-3">
-              <span className="text-sm font-medium text-white">Baki Paisa</span>
-              <span className="font-mono text-xl font-bold text-violet-200 tabular-nums">
-                {formatINR(liveBilling.balanceAmount)}
-              </span>
-            </div>
+            {!isCancelledLocked && (
+              <div className="flex items-center justify-between border-t border-white/10 pt-3">
+                <span className="text-sm font-medium text-white">Baki Paisa</span>
+                <span className="font-mono text-xl font-bold text-violet-200 tabular-nums">
+                  {formatINR(liveBilling.balanceAmount)}
+                </span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -971,13 +1002,15 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
 
         {!isReadOnlyLocked && (
           <div className="flex flex-wrap items-center gap-3 pt-2">
-            <button
+            <AsyncProgressButton
               type="submit"
+              state={saveBtnState}
               disabled={saving}
-              className="min-h-[46px] rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-6 text-sm font-semibold text-white transition cursor-pointer disabled:opacity-50"
-            >
-              {saving ? 'Updating...' : 'Changes Save Karo'}
-            </button>
+              loadingLabel="Updating..."
+              successLabel="Saved!"
+              idleContent={<span>Changes Save Karo</span>}
+              className="min-h-[46px] rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-6 text-sm font-semibold text-white cursor-pointer disabled:opacity-50"
+            />
 
             {liveBilling.balanceAmount > 0 && (
               <button
@@ -1238,17 +1271,19 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
                         </button>
                       </div>
                     ) : (
-                      <button
-                        type="button"
-                        aria-label={`Delete expense ${exp.label}`}
-                        onClick={() => {
+                      <HoldToConfirmDeleteButton
+                        label={exp.label}
+                        holdMs={800}
+                        disabled={deletingExpenseId === exp.id}
+                        onConfirm={() => {
+                          setExpenseFormError(null);
+                          void handleConfirmDeleteExpense(exp.id);
+                        }}
+                        onKeyboardConfirmRequest={() => {
                           setExpenseFormError(null);
                           setConfirmDeleteExpenseId(exp.id);
                         }}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-white/10 bg-white/[0.03] hover:bg-rose-950/40 hover:border-rose-500/35 text-[#9b9ba8] hover:text-rose-200 transition cursor-pointer"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
+                      />
                     ))}
                 </div>
               </li>
@@ -1296,13 +1331,15 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
                 />
               </div>
               <div className="sm:col-span-3">
-                <button
+                <AsyncProgressButton
                   type="submit"
+                  state={expenseBtnState}
                   disabled={addingExpense}
-                  className="w-full min-h-[44px] rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-4 text-xs sm:text-sm font-semibold text-white transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                >
-                  {addingExpense ? 'Adding...' : 'Kharcha Add Karo'}
-                </button>
+                  loadingLabel="Adding..."
+                  successLabel="Added!"
+                  idleContent={<span>Kharcha Add Karo</span>}
+                  className="w-full min-h-[44px] rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-4 text-xs sm:text-sm font-semibold text-white cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                />
               </div>
             </div>
 

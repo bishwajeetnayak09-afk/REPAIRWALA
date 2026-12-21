@@ -424,7 +424,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       : 'Email aur password se signup karein. Verify karte hi shop setup khul jayega.';
 
   return (
-    <div className="relative min-h-screen bg-[#050507] text-[#F5F5F7] flex flex-col justify-center px-4 sm:px-6 py-8 sm:py-12 overflow-x-hidden">
+    <div className="relative min-h-screen bg-[var(--rw-bg)] text-[var(--rw-text)] flex flex-col justify-center px-4 sm:px-6 py-8 sm:py-12 overflow-x-hidden">
       {/* Layered dark ambient backdrop: subtle grid, grain, violet + deep blue orbs */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 rw-auth-grid" />
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 rw-grain opacity-[0.14]" />
@@ -441,7 +441,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('/')}
-          className="inline-flex items-center gap-2 text-sm font-medium text-[#b4b4c4] hover:text-white transition mb-6 min-h-[44px] pr-3 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 cursor-pointer"
+          className="inline-flex items-center gap-2 text-sm font-medium text-[var(--rw-muted)] hover:text-white transition mb-6 min-h-[44px] pr-3 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 cursor-pointer"
         >
           <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>Back to Home</span>
@@ -458,7 +458,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               RepairWala
             </span>
           </div>
-          <p className="mt-2 text-xs sm:text-sm font-medium tracking-wide text-[#a8a8b8]">
+          <p className="mt-2 text-xs sm:text-sm font-medium tracking-wide text-[var(--rw-muted)]">
             Dukaan ka digital register
           </p>
         </div>
@@ -473,7 +473,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               <h1 className="font-display text-2xl sm:text-[28px] font-bold tracking-tight text-white">
                 {heading}
               </h1>
-              <p className="text-sm text-[#a8a8b8] mt-1.5 leading-relaxed">{subtitle}</p>
+              <p className="text-sm text-[var(--rw-muted)] mt-1.5 leading-relaxed">{subtitle}</p>
             </div>
 
           {!isSupabaseConfigured ? (
@@ -520,7 +520,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   onChange={(e) => handleOtpInputChange(e.target.value)}
                   onPaste={handleOtpPaste}
                   placeholder="123456"
-                  className="w-full min-h-[58px] rounded-2xl border border-violet-400/25 bg-[#06060b]/95 px-4 pl-[calc(1rem+0.42em)] text-center font-mono text-2xl sm:text-[28px] font-semibold tracking-[0.42em] text-white placeholder:text-[#454556] placeholder:tracking-[0.3em] transition focus:border-violet-400 focus:ring-2 focus:ring-violet-500/35 focus:outline-none disabled:opacity-50"
+                  className="w-full min-h-[58px] rounded-2xl border border-violet-400/25 bg-[#06060b]/95 px-4 pl-[calc(1rem+0.42em)] text-center font-mono text-2xl sm:text-[28px] font-semibold tracking-[0.42em] text-white placeholder:text-[var(--rw-placeholder)] placeholder:tracking-[0.3em] transition focus:border-violet-400 focus:ring-2 focus:ring-violet-500/35 focus:outline-none disabled:opacity-50"
                 />
               </div>
 
@@ -620,14 +620,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     onChange={(e) => handleOtpInputChange(e.target.value)}
                     onPaste={handleOtpPaste}
                     placeholder="123456"
-                    className="w-full min-h-[58px] rounded-2xl border border-violet-400/25 bg-[#06060b]/95 px-4 pl-[calc(1rem+0.42em)] text-center font-mono text-2xl sm:text-[28px] font-semibold tracking-[0.42em] text-white placeholder:text-[#454556] placeholder:tracking-[0.3em] transition focus:border-violet-400 focus:ring-2 focus:ring-violet-500/35 focus:outline-none disabled:opacity-50"
+                    className="w-full min-h-[58px] rounded-2xl border border-violet-400/25 bg-[#06060b]/95 px-4 pl-[calc(1rem+0.42em)] text-center font-mono text-2xl sm:text-[28px] font-semibold tracking-[0.42em] text-white placeholder:text-[var(--rw-placeholder)] placeholder:tracking-[0.3em] transition focus:border-violet-400 focus:ring-2 focus:ring-violet-500/35 focus:outline-none disabled:opacity-50"
                   />
                 </div>
               )}
 
               <div>
                 <label htmlFor="recovery-new-password" className="block text-xs font-medium text-[#c8c8d4] mb-1.5">
-                  New Password * <span className="text-[#8e8ea0]">(min 6 chars)</span>
+                  New Password * <span className="text-[var(--rw-muted)]">(min 6 chars)</span>
                 </label>
                 <input
                   id="recovery-new-password"
@@ -641,7 +641,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     if (error) setError(null);
                   }}
                   placeholder="••••••••"
-                  className="w-full min-h-[48px] rounded-2xl border border-white/15 bg-[#06060b]/90 px-4 text-sm text-white placeholder:text-[#666678] transition focus:border-violet-400 focus:ring-2 focus:ring-violet-500/30 focus:outline-none disabled:opacity-50"
+                  className="w-full min-h-[48px] rounded-2xl border border-white/15 bg-[#06060b]/90 px-4 text-sm text-white placeholder:text-[var(--rw-placeholder)] transition focus:border-violet-400 focus:ring-2 focus:ring-violet-500/30 focus:outline-none disabled:opacity-50"
                 />
               </div>
 
@@ -664,7 +664,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     if (error) setError(null);
                   }}
                   placeholder="••••••••"
-                  className="w-full min-h-[48px] rounded-2xl border border-white/15 bg-[#06060b]/90 px-4 text-sm text-white placeholder:text-[#666678] transition focus:border-violet-400 focus:ring-2 focus:ring-violet-500/30 focus:outline-none disabled:opacity-50"
+                  className="w-full min-h-[48px] rounded-2xl border border-white/15 bg-[#06060b]/90 px-4 text-sm text-white placeholder:text-[var(--rw-placeholder)] transition focus:border-violet-400 focus:ring-2 focus:ring-violet-500/30 focus:outline-none disabled:opacity-50"
                 />
               </div>
 
@@ -752,14 +752,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     if (mode === 'forgot' && error) setError(null);
                   }}
                   placeholder="owner@myshop.in"
-                  className="w-full min-h-[48px] rounded-2xl border border-white/15 bg-[#06060b]/90 px-4 text-sm text-white placeholder:text-[#666678] transition focus:border-violet-400 focus:ring-2 focus:ring-violet-500/30 focus:outline-none disabled:opacity-50"
+                  className="w-full min-h-[48px] rounded-2xl border border-white/15 bg-[#06060b]/90 px-4 text-sm text-white placeholder:text-[var(--rw-placeholder)] transition focus:border-violet-400 focus:ring-2 focus:ring-violet-500/30 focus:outline-none disabled:opacity-50"
                 />
               </div>
 
               {mode !== 'forgot' && (
                 <div>
                   <label htmlFor="auth-password" className="block text-xs font-medium text-[#c8c8d4] mb-1.5">
-                    Password * {mode === 'signup' && <span className="text-[#8e8ea0]">(min 8 chars)</span>}
+                    Password * {mode === 'signup' && <span className="text-[var(--rw-muted)]">(min 8 chars)</span>}
                   </label>
                   <input
                     id="auth-password"
@@ -769,7 +769,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full min-h-[48px] rounded-2xl border border-white/15 bg-[#06060b]/90 px-4 text-sm text-white placeholder:text-[#666678] transition focus:border-violet-400 focus:ring-2 focus:ring-violet-500/30 focus:outline-none"
+                    className="w-full min-h-[48px] rounded-2xl border border-white/15 bg-[#06060b]/90 px-4 text-sm text-white placeholder:text-[var(--rw-placeholder)] transition focus:border-violet-400 focus:ring-2 focus:ring-violet-500/30 focus:outline-none"
                   />
                   {mode === 'login' && (
                     <div className="mt-1 flex justify-end">

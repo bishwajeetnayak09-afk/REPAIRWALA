@@ -421,9 +421,11 @@ export const Hero3DShowcase: React.FC<Hero3DShowcaseProps> = ({ heroTilt, fallba
     };
   }, [activeCategory, displayedCategory, prefersReducedMotion, webglFailed]);
 
+  const showStaticFallback = webglFailed || prefersReducedMotion;
+
   // WebGL init, resize/visibility observers, pixel ratio cap 1.5, cleanup
   useEffect(() => {
-    if (webglFailed) return;
+    if (showStaticFallback) return;
     const canvas = canvasRef.current;
     const stage = stageRef.current;
     if (!canvas || !stage) return;
@@ -668,12 +670,12 @@ export const Hero3DShowcase: React.FC<Hero3DShowcaseProps> = ({ heroTilt, fallba
       attribsRef.current = null;
       uniformsRef.current = null;
     };
-  }, [webglFailed]);
+  }, [showStaticFallback]);
 
   // Swap model geometry cleanly and dispose previous GPU buffers immediately
   useEffect(() => {
     categoryRef.current = displayedCategory;
-    if (webglFailed) return;
+    if (showStaticFallback) return;
     const gl = glRef.current;
     if (!gl) return;
 
@@ -693,10 +695,10 @@ export const Hero3DShowcase: React.FC<Hero3DShowcaseProps> = ({ heroTilt, fallba
     } catch {
       setWebglFailed(true);
     }
-  }, [displayedCategory, webglFailed]);
+  }, [displayedCategory, showStaticFallback]);
 
   useEffect(() => {
-    if (webglFailed || !drawSingleFrameRef.current) return;
+    if (showStaticFallback || !drawSingleFrameRef.current) return;
     if (prefersReducedMotion) {
       if (rafRef.current !== null) {
         window.cancelAnimationFrame(rafRef.current);
@@ -706,7 +708,7 @@ export const Hero3DShowcase: React.FC<Hero3DShowcaseProps> = ({ heroTilt, fallba
     } else if (startLoopRef.current) {
       startLoopRef.current();
     }
-  }, [prefersReducedMotion, webglFailed]);
+  }, [prefersReducedMotion, showStaticFallback]);
 
   const handleChipClick = useCallback((id: HeroCategoryId) => {
     pauseUntilRef.current = Date.now() + MANUAL_PAUSE_MS;
@@ -734,11 +736,13 @@ export const Hero3DShowcase: React.FC<Hero3DShowcaseProps> = ({ heroTilt, fallba
           aria-hidden="true"
           className="absolute bottom-2 left-1/2 -translate-x-1/2 h-7 w-[58%] rounded-full bg-black/70 blur-xl"
         />
-        {webglFailed ? (
-          <div className="rw-float h-full w-full relative">
+        {showStaticFallback ? (
+          <div className={`${prefersReducedMotion ? '' : 'rw-float '}h-full w-full relative`}>
             <img
               src={fallbackImg}
               alt="3D cutaway industrial electric motor with copper windings and purple-blue studio rim light"
+              decoding="async"
+              fetchPriority="high"
               referrerPolicy="no-referrer"
               className="h-full w-full object-contain mix-blend-lighten rw-motor-mask"
             />

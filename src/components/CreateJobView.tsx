@@ -16,6 +16,7 @@ import {
   verifyImageMagicBytes,
 } from '../utils/security';
 import { TiltCard } from './TiltCard';
+import { AsyncProgressButton, type ButtonProgressState } from './AsyncProgressButton';
 
 interface CreateJobViewProps {
   shop: ShopProfile;
@@ -56,6 +57,7 @@ export const CreateJobView: React.FC<CreateJobViewProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [formLimitHit, setFormLimitHit] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saveBtnState, setSaveBtnState] = useState<ButtonProgressState>('idle');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const billingPreview = calculateJobBilling(
@@ -116,6 +118,7 @@ export const CreateJobView: React.FC<CreateJobViewProps> = ({
     setFormError(null);
     setFormLimitHit(false);
     setSaving(true);
+    setSaveBtnState('loading');
     const res = await onSubmitJob({
       customerName,
       customerPhone,
@@ -132,11 +135,14 @@ export const CreateJobView: React.FC<CreateJobViewProps> = ({
     });
     setSaving(false);
     if (!res.ok) {
+      setSaveBtnState('idle');
       // Never clear form fields on error; show Pro button if limit was reached
       setFormError(res.error);
       if (res.limitReached) {
         setFormLimitHit(true);
       }
+    } else {
+      setSaveBtnState('success');
     }
   };
 
@@ -435,14 +441,20 @@ export const CreateJobView: React.FC<CreateJobViewProps> = ({
           )}
 
           <div className="flex flex-col sm:flex-row gap-3 pt-2">
-            <button
+            <AsyncProgressButton
               type="submit"
+              state={saveBtnState}
               disabled={saving || limitReached}
-              className="flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 text-sm font-semibold text-white transition cursor-pointer disabled:opacity-50"
-            >
-              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-              <span>{saving ? 'Saving Job Card...' : 'Job Card Save Karo'}</span>
-            </button>
+              loadingLabel="Saving Job Card..."
+              successLabel="Job Card Saved!"
+              idleContent={
+                <>
+                  <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Job Card Save Karo</span>
+                </>
+              }
+              className="flex-1 min-h-[48px] rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-6 text-sm font-semibold text-white cursor-pointer disabled:opacity-50"
+            />
           </div>
         </form>
       </TiltCard>
