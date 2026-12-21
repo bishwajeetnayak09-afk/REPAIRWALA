@@ -47,6 +47,7 @@ import {
   roundMoney,
   sanitizeText,
   validateAdvanceWithinTotal,
+  validateCancelReason,
   validateCreateJobInput,
   validateDeliveredPaymentAddition,
   validateMoneyAmount,
@@ -146,7 +147,9 @@ export function getStorageModeLabel(): string {
 
 function normalizeStatus(raw: unknown): JobStatus {
   if (typeof raw !== 'string') return 'Pending';
-  const match = JOB_STATUS_ORDER.find((s) => s.toLowerCase() === raw.trim().toLowerCase());
+  const cleaned = raw.trim().toLowerCase();
+  if (cleaned === 'cancelled') return 'Cancelled';
+  const match = JOB_STATUS_ORDER.find((s) => s.toLowerCase() === cleaned);
   return match ?? 'Pending';
 }
 
@@ -279,6 +282,18 @@ function mapJobRow(row: Record<string, unknown>): JobCard {
     dpdpConsentAt: createdAt,
     customerDataDeletedAt,
     notes: typeof row.notes === 'string' ? row.notes : '',
+    delivered_at:
+      typeof row.delivered_at === 'string' && row.delivered_at.trim()
+        ? row.delivered_at
+        : null,
+    cancelled_at:
+      typeof row.cancelled_at === 'string' && row.cancelled_at.trim()
+        ? row.cancelled_at
+        : null,
+    cancel_reason:
+      typeof row.cancel_reason === 'string' && row.cancel_reason.trim()
+        ? row.cancel_reason
+        : null,
     createdAt,
     updatedAt,
   };
@@ -752,7 +767,7 @@ export async function updateJobDetails(
   // Enforce Delivered lock & read-only lock after customer data deletion before attempting any update
   const { data: existingRow, error: existingError } = await supabase
     .from('jobs')
-    .select('id, status, estimate, final_amount, paid_amount, customer_data_deleted_at')
+    .select('id, status, estimate, final_amount, paid_amount, customer_data_deleted_at, delivered_at, cancelled_at, cancel_reason')
     .eq('id', jobId)
     .eq('shop_id', shopId)
     .maybeSingle();
@@ -892,7 +907,7 @@ export async function recordDeliveredJobPayment(
 
   const { data: existingRow, error: existingError } = await supabase
     .from('jobs')
-    .select('id, status, estimate, final_amount, paid_amount, customer_data_deleted_at')
+    .select('id, status, estimate, final_amount, paid_amount, customer_data_deleted_at, delivered_at, cancelled_at, cancel_reason')
     .eq('id', jobId)
     .eq('shop_id', shopId)
     .maybeSingle();
@@ -953,6 +968,51 @@ export async function recordDeliveredJobPayment(
     ok: true,
     job: mapJobRow(data as Record<string, unknown>),
   };
+}
+
+/**
+ * Cancels an active job card (owner side only).
+ * Sends ONLY status = 'Cancelled' and cancel_reason = trimmed reason.
+ * Never sends cancelled_at or delivered_at — the database trigger sets them.
+ */
+export async function cancelJobCard(
+  shopId: string,
+  jobId: string,
+  rawReason: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const check = validateCancelReason(rawReason);
+  if (!check.ok) {
+    return check;
+  }
+
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
+  const { data, error } = await supabase
+    .from('jobs')
+    .update({
+      status: 'Cancelled',
+      cancel_reason: check.value,
+    })
+    .eq('id', jobId)
+    .eq('shop_id', shopId)
+    .neq('status', 'Delivered')
+    .neq('status', 'Cancelled')
+    .is('customer_data_deleted_at', null)
+    .select('*')
+    .maybeSingle();
+
+  if (error) {
+    return { ok: false, error: error.message || 'Job cancel nahi ho paya.' };
+  }
+  if (!data) {
+    return {
+      ok: false,
+      error: 'Job cancel nahi ho sakta (already Delivered, Cancelled ya read-only).',
+    };
+  }
+
+  return { ok: true };
 }
 
 async function removeStoredJobPhoto(
@@ -1019,7 +1079,7 @@ export async function deleteJobCard(
   // Fetch existing status, photo_path & deletion state first
   let existingRes = await supabase
     .from('jobs')
-    .select('id, status, photo_path, customer_data_deleted_at')
+    .select('id, status, photo_path, customer_data_deleted_at, delivered_at, cancelled_at, cancel_reason')
     .eq('id', jobId)
     .eq('shop_id', shopId)
     .maybeSingle();
@@ -1027,7 +1087,7 @@ export async function deleteJobCard(
   if (existingRes.error && /photo_path/i.test(existingRes.error.message || '')) {
     existingRes = await supabase
       .from('jobs')
-      .select('id, status, customer_data_deleted_at')
+      .select('id, status, customer_data_deleted_at, delivered_at, cancelled_at, cancel_reason')
       .eq('id', jobId)
       .eq('shop_id', shopId)
       .maybeSingle();

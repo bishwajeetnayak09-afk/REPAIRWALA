@@ -182,7 +182,11 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({ onNavigate }) => {
               </div>
               <div className="text-right">
                 <p className="text-xs text-[#9b9ba8]">Current Status</p>
-                <p className="text-lg font-semibold text-white mt-0.5">
+                <p
+                  className={`text-lg font-semibold mt-0.5 ${
+                    result.status === 'Cancelled' ? 'text-rose-300' : 'text-white'
+                  }`}
+                >
                   {result.status === 'Ready' ? 'Kaam Ready Hai' : result.status}
                 </p>
               </div>
@@ -204,31 +208,33 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({ onNavigate }) => {
               </div>
             )}
 
-            {/* 4-Step Progress Bar */}
-            <div>
-              <div className="grid grid-cols-4 gap-2">
-                {JOB_STATUS_ORDER.map((step, i) => {
-                  const done = i <= progressIdx;
-                  return (
-                    <div key={step} className="space-y-2">
-                      <div
-                        className={`h-2 rounded-full transition-colors ${
-                          done ? 'bg-gradient-to-r from-violet-500 to-blue-500' : 'bg-white/10'
-                        }`}
-                      />
-                      <div className="flex items-center gap-1 text-xs font-medium">
-                        {done ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 text-violet-300 shrink-0" aria-hidden="true" />
-                        ) : (
-                          <Wrench className="h-3.5 w-3.5 text-[#5e5e6c] shrink-0" aria-hidden="true" />
-                        )}
-                        <span className={done ? 'text-white' : 'text-[#6e6e7d]'}>{step}</span>
+            {/* 4-Step Progress Bar (hidden for Cancelled jobs) */}
+            {result.status !== 'Cancelled' && (
+              <div>
+                <div className="grid grid-cols-4 gap-2">
+                  {JOB_STATUS_ORDER.map((step, i) => {
+                    const done = i <= progressIdx;
+                    return (
+                      <div key={step} className="space-y-2">
+                        <div
+                          className={`h-2 rounded-full transition-colors ${
+                            done ? 'bg-gradient-to-r from-violet-500 to-blue-500' : 'bg-white/10'
+                          }`}
+                        />
+                        <div className="flex items-center gap-1 text-xs font-medium">
+                          {done ? (
+                            <CheckCircle2 className="h-3.5 w-3.5 text-violet-300 shrink-0" aria-hidden="true" />
+                          ) : (
+                            <Wrench className="h-3.5 w-3.5 text-[#5e5e6c] shrink-0" aria-hidden="true" />
+                          )}
+                          <span className={done ? 'text-white' : 'text-[#6e6e7d]'}>{step}</span>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            )}
 
             {!result.customerDataDeletedAt && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-white/10 pt-5">

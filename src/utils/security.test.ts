@@ -4,6 +4,7 @@ import {
   anonymizeJobRecord,
   buildWhatsAppUrl,
   calculateJobBilling,
+  canCancelJobStatus,
   canDeleteCustomerData,
   canMutateJobUpdate,
   computeDashboardStats,
@@ -22,6 +23,7 @@ import {
   isJobLockedAfterDelivery,
   isJobOverdue,
   formatFreePlanUsage,
+  formatIstDateTime,
   getIstMonthBoundsIso,
   isFreeJobLimitReachedError,
   isProPlanActive,
@@ -36,6 +38,7 @@ import {
   recordTrackFailedAttempt,
   sanitizeText,
   validateAdvanceWithinTotal,
+  validateCancelReason,
   validateCreateJobInput,
   validateDeliveredPaymentAddition,
   validateUploadMetadata,
@@ -220,6 +223,9 @@ test('dashboard stats & WhatsApp builder handle zero and populated states accura
     dpdpConsentAt: '2026-12-20T05:00:00.000Z',
     customerDataDeletedAt: null,
     notes: '',
+    delivered_at: null,
+    cancelled_at: null,
+    cancel_reason: null,
     createdAt: '2026-12-20T05:00:00.000Z',
     updatedAt: '2026-12-20T06:00:00.000Z',
   };
@@ -426,6 +432,9 @@ test('Delivered job lock and DPDP customer-data anonymisation preserve proof saf
     dpdpConsentAt: '2026-12-19T08:00:00.000Z',
     customerDataDeletedAt: null,
     notes: 'Original screen fitted',
+    delivered_at: null,
+    cancelled_at: null,
+    cancel_reason: null,
     createdAt: '2026-12-19T08:00:00.000Z',
     updatedAt: '2026-12-20T09:00:00.000Z',
   };
@@ -637,6 +646,9 @@ test('Phase 1 phone masking, advance cap, overdue detection, Khata filter, and W
     dpdpConsentAt: '2026-12-19T00:00:00Z',
     customerDataDeletedAt: null,
     notes: '',
+    delivered_at: null,
+    cancelled_at: null,
+    cancel_reason: null,
     createdAt: '2026-12-19T00:00:00Z',
     updatedAt: '2026-12-19T00:00:00Z',
   };
@@ -684,4 +696,93 @@ test('Phase 1 tracking rate limiter blocks after 10 wrong attempts in 15 minutes
   const unlocked = evaluateTrackRateLimit(state, t0 + 10_000 + 15 * 60 * 1000 + 1);
   assert.equal(unlocked.allowed, true);
   assert.equal(unlocked.attemptsLeft, 10);
+});
+
+test('Phase 3 Step 3 cancel eligibility, reason validation, and IST timestamp formatting', () => {
+  assert.equal(canCancelJobStatus('Pending'), true);
+  assert.equal(canCancelJobStatus('Repairing'), true);
+  assert.equal(canCancelJobStatus('Ready'), true);
+  assert.equal(canCancelJobStatus('  ready  '), true);
+  assert.equal(canCancelJobStatus('REPAIRING'), true);
+  assert.equal(canCancelJobStatus('Delivered'), false);
+  assert.equal(canCancelJobStatus('Cancelled'), false);
+  assert.equal(canCancelJobStatus('Received'), false);
+  assert.equal(canCancelJobStatus(''), false);
+  assert.equal(canCancelJobStatus('   '), false);
+  assert.equal(canCancelJobStatus(null), false);
+  assert.equal(canCancelJobStatus(undefined), false);
+
+  assert.equal(validateCancelReason('').ok, false);
+  assert.equal(validateCancelReason('   ').ok, false);
+  assert.equal(validateCancelReason('ab').ok, false);
+  assert.equal(validateCancelReason('  ab  ').ok, false);
+  assert.equal(validateCancelReason('a'.repeat(501)).ok, false);
+
+  const okShort = validateCancelReason('  xyz  ');
+  assert.equal(okShort.ok, true);
+  if (okShort.ok) assert.equal(okShort.value, 'xyz');
+
+  const okMax = validateCancelReason('a'.repeat(500));
+  assert.equal(okMax.ok, true);
+
+  // 2026-12-20T18:45:00.000Z = 21 Dec 2026, 12:15 am IST (UTC+5:30)
+  const ist = formatIstDateTime('2026-12-20T18:45:00.000Z');
+  assert.ok(ist.includes('21'));
+  assert.ok(ist.includes('Dec'));
+  assert.ok(ist.includes('2026'));
+  assert.ok(ist.includes('12:15'));
+  assert.equal(formatIstDateTime(null), '');
+  assert.equal(formatIstDateTime('not-a-date'), '');
+});
+
+test('Phase 3 Step 3 excludes Cancelled jobs from totalBakiPaisa and filterKhataJobs without changing other KPIs', () => {
+  const activeJob: JobCard = {
+    id: 'j-active',
+    shopId: 's1',
+    jobCode: 'JOB-8X4K2P',
+    customerName: 'Amit',
+    customerPhone: '9876543210',
+    itemType: 'Mobile',
+    itemModel: '',
+    problem: 'Screen',
+    photoDataUrl: null,
+    photoFilename: null,
+    estimatedCost: 1000,
+    advancePaid: 200,
+    finalCost: 1000,
+    balanceAmount: 800,
+    status: 'Pending',
+    deliveryDate: '2026-12-22',
+    dpdpConsent: true,
+    dpdpConsentAt: '2026-12-21T00:00:00Z',
+    customerDataDeletedAt: null,
+    notes: '',
+    delivered_at: null,
+    cancelled_at: null,
+    cancel_reason: null,
+    createdAt: '2026-12-21T00:00:00Z',
+    updatedAt: '2026-12-21T00:00:00Z',
+  };
+  const cancelledJob: JobCard = {
+    ...activeJob,
+    id: 'j-cancelled',
+    jobCode: 'JOB-7M9N3Q',
+    estimatedCost: 2000,
+    advancePaid: 500,
+    finalCost: 2000,
+    balanceAmount: 1500,
+    status: 'Cancelled',
+    cancelled_at: '2026-12-21T02:00:00Z',
+    cancel_reason: 'Customer changed mind',
+  };
+
+  const stats = computeDashboardStats([activeJob, cancelledJob], '2026-12-21');
+  assert.equal(stats.totalBakiPaisa, 800);
+  assert.equal(stats.totalJobs, 2);
+  assert.equal(stats.todayCount, 2);
+  assert.equal(stats.totalRevenueCollected, 700);
+
+  const khata = filterKhataJobs([activeJob, cancelledJob]);
+  assert.equal(khata.length, 1);
+  assert.equal(khata[0].job.id, 'j-active');
 });

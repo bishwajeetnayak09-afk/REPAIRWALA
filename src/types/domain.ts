@@ -1,5 +1,5 @@
 export type ItemCategory = 'Motor' | 'Mobile' | 'Bike' | 'AC' | 'Other';
-export type JobStatus = 'Pending' | 'Repairing' | 'Ready' | 'Delivered';
+export type JobStatus = 'Pending' | 'Repairing' | 'Ready' | 'Delivered' | 'Cancelled';
 export type UserRole = 'owner' | 'staff';
 export type PlanTier = 'free' | 'pro';
 
@@ -67,6 +67,9 @@ export interface JobCard {
   dpdpConsentAt: string;
   customerDataDeletedAt: string | null;
   notes: string;
+  delivered_at: string | null;
+  cancelled_at: string | null;
+  cancel_reason: string | null;
   createdAt: string;
   updatedAt: string;
 }

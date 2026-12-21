@@ -155,9 +155,10 @@ export function isJobOverdue(
   return dateStr < todayIsoDate;
 }
 
-/** Returns only jobs with pending balance > 0 for the Khata ledger. */
+/** Returns only non-cancelled jobs with pending balance > 0 for the Khata ledger. */
 export function filterKhataJobs(jobs: readonly JobCard[]) {
   return jobs
+    .filter((job) => job.status !== 'Cancelled')
     .map((job) => ({
       job,
       billing: calculateJobBilling(job.estimatedCost, job.advancePaid, job.finalCost),
@@ -521,6 +522,56 @@ export function canDeleteCustomerData(
   return { ok: true };
 }
 
+export const CANCEL_REASON_MIN_LENGTH = 3;
+export const CANCEL_REASON_MAX_LENGTH = 500;
+
+const CANCELLABLE_JOB_STATUSES = new Set(['pending', 'repairing', 'ready']);
+
+/** Returns true ONLY for Pending, Repairing, or Ready (case-insensitive, trimmed). */
+export function canCancelJobStatus(status: JobStatus | string | null | undefined): boolean {
+  if (typeof status !== 'string') return false;
+  return CANCELLABLE_JOB_STATUSES.has(status.trim().toLowerCase());
+}
+
+/** Validates cancel reason: required, trimmed length 3 to 500 characters. */
+export function validateCancelReason(
+  raw: unknown,
+): { ok: true; value: string } | { ok: false; error: string } {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (trimmed.length === 0) {
+    return { ok: false, error: 'Cancel reason likhna zaroori hai.' };
+  }
+  if (trimmed.length < CANCEL_REASON_MIN_LENGTH) {
+    return {
+      ok: false,
+      error: `Cancel reason kam se kam ${CANCEL_REASON_MIN_LENGTH} characters ka hona chahiye.`,
+    };
+  }
+  if (trimmed.length > CANCEL_REASON_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `Cancel reason ${CANCEL_REASON_MAX_LENGTH} characters se zyada nahi ho sakta.`,
+    };
+  }
+  return { ok: true, value: trimmed };
+}
+
+/** Formats an ISO timestamp into readable date + time in Asia/Kolkata (IST). */
+export function formatIstDateTime(iso: string | null | undefined): string {
+  if (!iso || typeof iso !== 'string' || !iso.trim()) return '';
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).format(parsed);
+}
+
 /**
  * Validates adding a remaining payment to a Delivered job:
  * - Job must be Delivered and NOT anonymised
@@ -705,7 +756,9 @@ export function computeDashboardStats(jobs: readonly JobCard[], todayIsoDate: st
     else if (job.status === 'Delivered') deliveredCount += 1;
 
     const billing = calculateJobBilling(job.estimatedCost, job.advancePaid, job.finalCost);
-    totalBakiPaisa = roundMoney(totalBakiPaisa + billing.balanceAmount);
+    if (job.status !== 'Cancelled') {
+      totalBakiPaisa = roundMoney(totalBakiPaisa + billing.balanceAmount);
+    }
     totalRevenueCollected = roundMoney(totalRevenueCollected + billing.advancePaid);
   }
 

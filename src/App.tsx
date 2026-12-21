@@ -9,6 +9,7 @@ import type {
   ShopProfile,
 } from './types/domain';
 import {
+  cancelJobCard,
   clearLegacyDummyStorage,
   createJobCard,
   deleteJobCard,
@@ -274,6 +275,24 @@ export default function App() {
     return { ok: true };
   };
 
+  const handleCancelJob = async (
+    jobId: string,
+    reason: string,
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    if (!shop) return { ok: false, error: 'Login session expire ho gaya hai.' };
+    const res = await cancelJobCard(shop.id, jobId, reason);
+    if (!res.ok) return res;
+    const jobsRes = await listShopJobs(shop.id);
+    if (!jobsRes.ok) {
+      return {
+        ok: false,
+        error: `Job cancel ho gaya, lekin latest data refresh nahi ho paya: ${jobsRes.error}`,
+      };
+    }
+    setJobs(jobsRes.jobs);
+    return { ok: true };
+  };
+
   const handleDeleteJob = async (
     jobId: string,
     confirmPhrase: string,
@@ -450,6 +469,7 @@ export default function App() {
           onCreateJob={handleCreateJob}
           onUpdateJob={handleUpdateJob}
           onAddDeliveredPayment={handleAddDeliveredPayment}
+          onCancelJob={handleCancelJob}
           onDeleteJob={handleDeleteJob}
           onRefreshShop={handleRefreshShop}
           onPlanSynced={handlePlanSynced}

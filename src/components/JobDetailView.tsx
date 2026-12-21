@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -7,19 +8,25 @@ import {
   Printer,
   ShieldAlert,
   Trash2,
+  X,
+  XCircle,
 } from 'lucide-react';
 import type { JobCard, JobStatus, ShopProfile } from '../types/domain';
 import { JOB_STATUS_ORDER } from '../types/domain';
 import {
   buildWhatsAppUrl,
   calculateJobBilling,
+  CANCEL_REASON_MAX_LENGTH,
+  canCancelJobStatus,
   canDeleteCustomerData,
   formatINR,
+  formatIstDateTime,
   isConfirmDeletePhraseValid,
   isJobAnonymized,
   isJobLockedAfterDelivery,
   isJobOverdue,
   validateAdvanceWithinTotal,
+  validateCancelReason,
   validateDeliveredPaymentAddition,
 } from '../utils/security';
 import { PrintableBillModal } from './PrintableBillModal';
@@ -42,6 +49,10 @@ interface JobDetailViewProps {
     jobId: string,
     addAmount: number,
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onCancel: (
+    jobId: string,
+    reason: string,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
   onDelete: (
     jobId: string,
     confirmPhrase: string,
@@ -54,6 +65,7 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
   onBack,
   onUpdate,
   onAddDeliveredPayment,
+  onCancel,
   onDelete,
 }) => {
   const [status, setStatus] = useState<JobStatus>(job.status);
@@ -74,6 +86,10 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deletingData, setDeletingData] = useState(false);
   const [showBillModal, setShowBillModal] = useState(false);
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [cancellingJob, setCancellingJob] = useState(false);
 
   // Keep form synced whenever user opens a different job card or job status/fields update
   useEffect(() => {
@@ -102,11 +118,31 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
     setDeleteConfirmText('');
     setDeletingData(false);
     setShowBillModal(false);
+    setShowCancelModal(false);
+    setCancelReason('');
+    setCancelError(null);
+    setCancellingJob(false);
   }, [job.id]);
 
+  useEffect(() => {
+    if (!showCancelModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !cancellingJob) {
+        setShowCancelModal(false);
+        setCancelError(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showCancelModal, cancellingJob]);
+
   const isDeliveredLocked = isJobLockedAfterDelivery(job.status);
+  const isCancelledLocked = job.status === 'Cancelled';
   const isAnonymized = isJobAnonymized(job);
-  const isReadOnlyLocked = isDeliveredLocked || isAnonymized;
+  const isReadOnlyLocked = isDeliveredLocked || isCancelledLocked || isAnonymized;
+  const canCancel = canCancelJobStatus(job.status) && !isAnonymized;
+  const deliveredAtLabel = formatIstDateTime(job.delivered_at);
+  const cancelledAtLabel = formatIstDateTime(job.cancelled_at);
   const deleteEligibility = canDeleteCustomerData(job.status, job.customerDataDeletedAt);
   const deletedDateLabel = job.customerDataDeletedAt
     ? new Date(job.customerDataDeletedAt).toLocaleDateString('en-IN', {
@@ -165,6 +201,8 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
         type: 'err',
         text: isAnonymized
           ? 'Customer data delete hone ke baad job record read-only hai — edit nahi ki ja sakti.'
+          : isCancelledLocked
+          ? 'Ye job cancelled hai, edit nahi ho sakta.'
           : 'Delivered job lock hai — sirf baki payment add ki ja sakti hai.',
       });
       return;
@@ -216,6 +254,8 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
         type: 'err',
         text: isAnonymized
           ? 'Customer data delete hone ke baad job record read-only hai — edit nahi ki ja sakti.'
+          : isCancelledLocked
+          ? 'Ye job cancelled hai, edit nahi ho sakta.'
           : 'Delivered job lock hai — sirf baki payment add ki ja sakti hai.',
       });
       return;
@@ -278,6 +318,27 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
       });
     } else {
       setFeedback({ type: 'err', text: res.error });
+    }
+  };
+
+  const handleConfirmCancelJob = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCancelError(null);
+    const check = validateCancelReason(cancelReason);
+    if (!check.ok) {
+      setCancelError(check.error);
+      return;
+    }
+    setCancellingJob(true);
+    const res = await onCancel(job.id, check.value);
+    setCancellingJob(false);
+    if (res.ok) {
+      setShowCancelModal(false);
+      setCancelReason('');
+      setCancelError(null);
+      setFeedback({ type: 'ok', text: 'Job card cancel ho gaya.' });
+    } else {
+      setCancelError(res.error);
     }
   };
 
@@ -380,8 +441,27 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
                 {overdue ? ' (Overdue)' : ''}
               </p>
             )}
+            {deliveredAtLabel && (
+              <p className="font-mono text-xs text-emerald-300 mt-1">
+                Delivered on {deliveredAtLabel} (IST)
+              </p>
+            )}
           </div>
         </div>
+
+        {cancelledAtLabel && (
+          <div
+            role="status"
+            className="no-print rounded-2xl border border-rose-500/35 bg-rose-950/25 p-4 text-xs sm:text-sm space-y-1"
+          >
+            <p className="font-mono text-rose-200 font-semibold">
+              Cancelled on {cancelledAtLabel} (IST)
+            </p>
+            {job.cancel_reason && (
+              <p className="text-rose-100/90 leading-relaxed">{job.cancel_reason}</p>
+            )}
+          </div>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
           <div className="md:col-span-7 space-y-4">
@@ -458,7 +538,13 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
           {isReadOnlyLocked && (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/35 bg-amber-950/35 px-3 py-1 text-xs font-semibold text-amber-200">
               <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{isAnonymized ? 'Read-Only · Locked' : 'Delivered · Locked'}</span>
+              <span>
+                {isAnonymized
+                  ? 'Read-Only · Locked'
+                  : isCancelledLocked
+                  ? 'Cancelled · Locked'
+                  : 'Delivered · Locked'}
+              </span>
             </span>
           )}
         </div>
@@ -472,6 +558,8 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
             <span>
               {isAnonymized
                 ? 'Customer data delete hone ke baad poora job record read-only hai. Koi bhi field ab edit nahi ki ja sakti.'
+                : isCancelledLocked
+                ? 'Ye job cancelled hai, edit nahi ho sakta.'
                 : job.balanceAmount > 0
                 ? 'Job Delivered ho chuka hai. Status, final cost aur repair details locked hain — sirf baki pending payment niche Add Payment se record ki ja sakti hai.'
                 : 'Job Delivered ho chuka hai aur full payment clear hai. Ab koi bhi field edit nahi ki ja sakti.'}
@@ -719,6 +807,22 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
                 Full Paid &amp; Delivered
               </button>
             )}
+
+            {canCancel && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCancelReason('');
+                  setCancelError(null);
+                  setShowCancelModal(true);
+                }}
+                disabled={saving || cancellingJob}
+                className="inline-flex items-center gap-1.5 min-h-[46px] rounded-2xl border border-rose-500/35 bg-rose-950/30 hover:bg-rose-900/45 px-5 text-sm font-medium text-rose-200 transition cursor-pointer disabled:opacity-50"
+              >
+                <XCircle className="h-4 w-4" aria-hidden="true" />
+                <span>Cancel Job</span>
+              </button>
+            )}
           </div>
         )}
       </form>
@@ -821,6 +925,121 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
           onClose={() => setShowBillModal(false)}
         />
       )}
+
+      {showCancelModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="no-print fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-md p-4 overflow-y-auto"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cancel-job-modal-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !cancellingJob) {
+                setShowCancelModal(false);
+                setCancelError(null);
+              }
+            }}
+          >
+            <form
+              onSubmit={handleConfirmCancelJob}
+              className="w-full max-w-md rounded-3xl border border-white/15 bg-[#0b0b12]/95 p-6 shadow-2xl space-y-5"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2
+                    id="cancel-job-modal-title"
+                    className="font-display text-xl font-bold text-white"
+                  >
+                    Cancel Job Card
+                  </h2>
+                  <p className="font-mono text-xs text-violet-300 mt-1">{job.jobCode}</p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close cancel modal"
+                  disabled={cancellingJob}
+                  onClick={() => {
+                    setShowCancelModal(false);
+                    setCancelError(null);
+                  }}
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/10 text-[#b4b4c0] hover:text-white transition cursor-pointer disabled:opacity-50"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <p className="text-xs sm:text-sm text-[#b4b4c0] leading-relaxed">
+                Confirm karne se pehle cancel reason likhna zaroori hai (3–500 characters).
+              </p>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="cancel-job-reason"
+                    className="text-xs font-medium text-[#d4d4dc]"
+                  >
+                    Cancel Reason *
+                  </label>
+                  <span
+                    className={`font-mono text-[11px] tabular-nums ${
+                      cancelReason.trim().length > CANCEL_REASON_MAX_LENGTH
+                        ? 'text-rose-300'
+                        : 'text-[#8f8fa0]'
+                    }`}
+                  >
+                    {cancelReason.trim().length}/{CANCEL_REASON_MAX_LENGTH}
+                  </span>
+                </div>
+                <textarea
+                  id="cancel-job-reason"
+                  rows={4}
+                  autoFocus
+                  disabled={cancellingJob}
+                  value={cancelReason}
+                  onChange={(e) => {
+                    setCancelReason(e.target.value);
+                    if (cancelError) setCancelError(null);
+                  }}
+                  placeholder="Jaise: Customer ne repair cancel kar diya, part unavailable..."
+                  className="w-full rounded-2xl border border-white/15 bg-black/50 p-3.5 text-sm text-white placeholder:text-[#6e6e7d] focus:border-rose-400 focus:outline-none disabled:opacity-60"
+                />
+              </div>
+
+              {cancelError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-2xl border border-rose-500/35 bg-rose-950/35 p-3 text-xs sm:text-sm text-rose-200"
+                >
+                  <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{cancelError}</span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={cancellingJob}
+                  onClick={() => {
+                    setShowCancelModal(false);
+                    setCancelError(null);
+                  }}
+                  className="min-h-[42px] rounded-2xl border border-white/15 px-4 text-xs sm:text-sm text-[#d4d4dc] hover:text-white hover:bg-white/[0.06] transition cursor-pointer disabled:opacity-50"
+                >
+                  Wapas Jao
+                </button>
+                <button
+                  type="submit"
+                  disabled={cancellingJob}
+                  className="min-h-[42px] rounded-2xl bg-rose-600 hover:bg-rose-500 px-5 text-xs sm:text-sm font-semibold text-white transition cursor-pointer disabled:opacity-50"
+                >
+                  {cancellingJob ? 'Cancelling...' : 'Confirm Cancel'}
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };

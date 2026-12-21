@@ -70,6 +70,10 @@ interface DashboardShellProps {
     jobId: string,
     addAmount: number,
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onCancelJob: (
+    jobId: string,
+    reason: string,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
   onDeleteJob: (
     jobId: string,
     confirmPhrase: string,
@@ -98,6 +102,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   onCreateJob,
   onUpdateJob,
   onAddDeliveredPayment,
+  onCancelJob,
   onDeleteJob,
   onRefreshShop,
   onPlanSynced,
@@ -192,6 +197,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     if (status === 'Ready') return 'text-emerald-300';
     if (status === 'Repairing') return 'text-blue-300';
     if (status === 'Delivered') return 'text-[#9b9ba8]';
+    if (status === 'Cancelled') return 'text-rose-300';
     return 'text-amber-300';
   };
 
@@ -335,6 +341,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               onBack={() => setSelectedJobId(null)}
               onUpdate={onUpdateJob}
               onAddDeliveredPayment={onAddDeliveredPayment}
+              onCancel={onCancelJob}
               onDelete={onDeleteJob}
             />
           ) : route === '/dashboard/new' ? (
@@ -516,7 +523,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                   role="tablist"
                   aria-label="Filter jobs by status"
                 >
-                  {(['All', ...JOB_STATUS_ORDER] as StatusFilter[]).map((tab) => (
+                  {(['All', ...JOB_STATUS_ORDER, 'Cancelled'] as StatusFilter[]).map((tab) => (
                     <button
                       key={tab}
                       type="button"
