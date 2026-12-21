@@ -13,7 +13,6 @@ import type {
 } from '../types/domain';
 import {
   FREE_LIMIT_REACHED_MESSAGE,
-  FREE_PLAN_JOB_LIMIT,
   ITEM_CATEGORIES,
   JOB_STATUS_ORDER,
   PRO_PLAN_PRICE_PAISE,
@@ -28,13 +27,13 @@ import {
   calculateJobBilling,
   canDeleteCustomerData,
   canMutateJobUpdate,
-  countJobsInCalendarMonth,
   evaluateRateLimit,
   evaluateTrackRateLimit,
   extractLast10Digits,
   generateRandomJobCode,
+  getIstMonthBoundsIso,
   isConfirmDeletePhraseValid,
-  isProPlanActive,
+  isFreeJobLimitReachedError,
   isValidCategory,
   isValidEmail,
   isValidIndianPhone,
@@ -598,10 +597,46 @@ export async function listShopJobs(
   };
 }
 
+/**
+ * Fetches exact count of job cards created in the current Asia/Kolkata (IST) calendar month.
+ * No status filter is applied (Cancelled, Delivered, Repairing, Pending all count).
+ * Uses head: true so no rows are transferred.
+ */
+export async function fetchMonthlyJobCount(
+  shopId: string,
+): Promise<{ ok: true; count: number } | { ok: false; error: string }> {
+  const cleanShopId = typeof shopId === 'string' ? shopId.trim() : '';
+  if (!cleanShopId) {
+    return { ok: false, error: 'Shop ID missing.' };
+  }
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
+  const { startIso, endIso } = getIstMonthBoundsIso();
+  const { count, error } = await supabase
+    .from('jobs')
+    .select('id', { count: 'exact', head: true })
+    .eq('shop_id', cleanShopId)
+    .gte('created_at', startIso)
+    .lt('created_at', endIso);
+
+  if (error || typeof count !== 'number') {
+    return {
+      ok: false,
+      error: error?.message ?? 'Monthly usage count load nahi ho paya.',
+    };
+  }
+
+  return { ok: true, count: Math.max(0, count) };
+}
+
 export async function createJobCard(
   shop: ShopProfile,
   input: CreateJobInput,
-): Promise<{ ok: true; job: JobCard; nextJobNumber: number } | { ok: false; error: string }> {
+): Promise<
+  | { ok: true; job: JobCard; nextJobNumber: number }
+  | { ok: false; error: string; limitReached?: boolean }
+> {
   const supabase = getSupabaseClient();
   if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
 
@@ -609,17 +644,8 @@ export async function createJobCard(
   if (!validation.ok) return validation;
 
   const existingRes = await listShopJobs(shop.id);
-  if (!existingRes.ok) return existingRes;
-
-  const existingJobs = existingRes.jobs;
-  const proActive = isProPlanActive(shop.plan, shop.planExpiresAt);
-  const monthlyJobCount = countJobsInCalendarMonth(existingJobs);
-  if (!proActive && monthlyJobCount >= FREE_PLAN_JOB_LIMIT) {
-    return {
-      ok: false,
-      error: FREE_LIMIT_REACHED_MESSAGE,
-    };
-  }
+  const existingJobs = existingRes.ok ? existingRes.jobs : [];
+  // Do NOT block job creation using the loaded jobs list length; backend enforces the authoritative IST-month quota.
 
   const clean = validation.sanitized;
   const itemText = serializeItem(clean.itemType, clean.itemModel);
@@ -677,6 +703,13 @@ export async function createJobCard(
   }
 
   if (!insertedRow) {
+    if (isFreeJobLimitReachedError(lastError?.message)) {
+      return {
+        ok: false,
+        error: FREE_LIMIT_REACHED_MESSAGE,
+        limitReached: true,
+      };
+    }
     return {
       ok: false,
       error: lastError?.message ?? 'Job card save nahi ho paya. Dobara try karo.',

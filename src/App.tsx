@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AppRoute,
   AuthUser,
@@ -12,6 +12,7 @@ import {
   clearLegacyDummyStorage,
   createJobCard,
   deleteJobCard,
+  fetchMonthlyJobCount,
   getAuthUser,
   getShopByOwnerId,
   listShopJobs,
@@ -69,6 +70,32 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
+  const [monthlyJobCount, setMonthlyJobCount] = useState<number | null>(null);
+  const [monthlyCountLoading, setMonthlyCountLoading] = useState(false);
+  const countReqIdRef = useRef(0);
+
+  const refreshMonthlyJobCount = useCallback(async (shopId: string | null | undefined) => {
+    const cleanId = typeof shopId === 'string' ? shopId.trim() : '';
+    const reqId = countReqIdRef.current + 1;
+    countReqIdRef.current = reqId;
+
+    if (!cleanId) {
+      setMonthlyJobCount(null);
+      setMonthlyCountLoading(false);
+      return;
+    }
+
+    setMonthlyCountLoading(true);
+    const res = await fetchMonthlyJobCount(cleanId);
+    if (countReqIdRef.current !== reqId) return;
+    setMonthlyCountLoading(false);
+    if (res.ok) {
+      setMonthlyJobCount(res.count);
+    } else {
+      // On count query error, keep unknown (null) so job creation is never blocked on the client.
+      setMonthlyJobCount(null);
+    }
+  }, []);
 
   const navigate = useCallback((target: AppRoute) => {
     setRoute(target);
@@ -84,6 +111,8 @@ export default function App() {
       setAuthUser(null);
       setShop(null);
       setJobs([]);
+      setMonthlyJobCount(null);
+      setMonthlyCountLoading(false);
       setNeedsShopSetup(false);
       return;
     }
@@ -93,6 +122,8 @@ export default function App() {
     if (!shopRes.ok) {
       setShop(null);
       setJobs([]);
+      setMonthlyJobCount(null);
+      setMonthlyCountLoading(false);
       setNeedsShopSetup(false);
       setLoadError(shopRes.error);
       return;
@@ -101,20 +132,25 @@ export default function App() {
     if (!shopRes.shop) {
       setShop(null);
       setJobs([]);
+      setMonthlyJobCount(null);
+      setMonthlyCountLoading(false);
       setNeedsShopSetup(true);
       return;
     }
 
     setShop(shopRes.shop);
     setNeedsShopSetup(false);
-    const jobsRes = await listShopJobs(shopRes.shop.id);
+    const [jobsRes] = await Promise.all([
+      listShopJobs(shopRes.shop.id),
+      refreshMonthlyJobCount(shopRes.shop.id),
+    ]);
     if (jobsRes.ok) {
       setJobs(jobsRes.jobs);
     } else {
       setJobs([]);
       setLoadError(jobsRes.error);
     }
-  }, []);
+  }, [refreshMonthlyJobCount]);
 
   // Boot: clear legacy dummy/local fallback keys + check real Supabase session
   useEffect(() => {
@@ -142,6 +178,8 @@ export default function App() {
         setAuthUser(null);
         setShop(null);
         setJobs([]);
+        setMonthlyJobCount(null);
+        setMonthlyCountLoading(false);
         setNeedsShopSetup(false);
         setLoadError(null);
       }
@@ -181,19 +219,28 @@ export default function App() {
     setShop(createdShop);
     setNeedsShopSetup(false);
     setLoadError(null);
-    const jobsRes = await listShopJobs(createdShop.id);
+    const [jobsRes] = await Promise.all([
+      listShopJobs(createdShop.id),
+      refreshMonthlyJobCount(createdShop.id),
+    ]);
     setJobs(jobsRes.ok ? jobsRes.jobs : []);
     navigate('/dashboard');
   };
 
   const handleCreateJob = async (
     input: CreateJobInput,
-  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+  ): Promise<{ ok: true } | { ok: false; error: string; limitReached?: boolean }> => {
     if (!shop) return { ok: false, error: 'Login session expire ho gaya hai.' };
     const res = await createJobCard(shop, input);
-    if (!res.ok) return res;
+    if (!res.ok) {
+      if (res.limitReached) {
+        void refreshMonthlyJobCount(shop.id);
+      }
+      return res;
+    }
     setJobs((prev) => [res.job, ...prev]);
     setShop((prev) => (prev ? { ...prev, nextJobNumber: res.nextJobNumber } : prev));
+    void refreshMonthlyJobCount(shop.id);
     return { ok: true };
   };
 
@@ -241,10 +288,11 @@ export default function App() {
     const shopRes = await getShopByOwnerId(authUser);
     if (shopRes.ok && shopRes.shop) {
       setShop(shopRes.shop);
+      void refreshMonthlyJobCount(shopRes.shop.id);
       return shopRes.shop;
     }
     return null;
-  }, [authUser]);
+  }, [authUser, refreshMonthlyJobCount]);
 
   const handlePlanSynced = useCallback(
     (
@@ -265,15 +313,28 @@ export default function App() {
             }
           : prev,
       );
+      if (shop?.id) {
+        void refreshMonthlyJobCount(shop.id);
+      }
     },
-    [],
+    [shop?.id, refreshMonthlyJobCount],
   );
+
+  // Keep monthly count fresh when returning to dashboard / jobs / create view
+  useEffect(() => {
+    if (!shop?.id) return;
+    if (route === '/dashboard' || route === '/dashboard/jobs' || route === '/dashboard/new') {
+      void refreshMonthlyJobCount(shop.id);
+    }
+  }, [route, shop?.id, refreshMonthlyJobCount]);
 
   const handleLogout = async () => {
     await logoutShop();
     setAuthUser(null);
     setShop(null);
     setJobs([]);
+    setMonthlyJobCount(null);
+    setMonthlyCountLoading(false);
     setNeedsShopSetup(false);
     setLoadError(null);
     navigate('/');
@@ -377,6 +438,8 @@ export default function App() {
           route={route}
           shop={shop}
           jobs={jobs}
+          monthlyJobCount={monthlyJobCount}
+          monthlyCountLoading={monthlyCountLoading}
           onNavigate={navigate}
           onCreateJob={handleCreateJob}
           onUpdateJob={handleUpdateJob}

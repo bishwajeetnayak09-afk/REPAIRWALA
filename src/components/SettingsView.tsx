@@ -11,7 +11,13 @@ import {
   getStorageModeLabel,
   updateShopProfile,
 } from '../lib/repository';
-import { evaluateMonthlyJobLimit, evaluateProOfferPricing } from '../utils/security';
+import {
+  evaluateProOfferPricing,
+  formatFreePlanUsage,
+  formatPlanExpiryDate,
+  isProPlanActiveForQuota,
+  isProPlanExpired,
+} from '../utils/security';
 import { PWAInstallButton } from './PWAControls';
 import { TiltCard } from './TiltCard';
 import { WelcomeCodeSection } from './WelcomeCodeSection';
@@ -19,7 +25,7 @@ import { WelcomeCodeSection } from './WelcomeCodeSection';
 interface SettingsViewProps {
   shop: ShopProfile;
   jobs: JobCard[];
-  monthlyJobCount: number;
+  monthlyJobCount: number | null;
   onOpenProModal: () => void;
   onRefreshShop?: () => Promise<ShopProfile | null>;
   onPlanSynced?: (
@@ -49,12 +55,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [address, setAddress] = useState(shop.address);
   const [profileMsg, setProfileMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const planUsage = evaluateMonthlyJobLimit(
-    shop.plan,
-    monthlyJobCount,
-    FREE_PLAN_JOB_LIMIT,
-    shop.planExpiresAt,
-  );
+  const quotaProActive = isProPlanActiveForQuota(shop.plan, shop.planExpiresAt);
+  const quotaProExpired = !quotaProActive && isProPlanExpired(shop.plan, shop.planExpiresAt);
+  const quotaExpiryLabel = quotaProActive ? formatPlanExpiryDate(shop.planExpiresAt) : '';
+  const freeUsage =
+    !quotaProActive && monthlyJobCount !== null
+      ? formatFreePlanUsage(monthlyJobCount, FREE_PLAN_JOB_LIMIT)
+      : null;
   const proPricing = evaluateProOfferPricing(shop.hasSuccessfulPayment);
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -184,8 +191,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-display text-lg font-semibold text-white">Plan &amp; Billing</h2>
-            <p className="text-sm text-[#c8c8d4] mt-1 font-mono tabular-nums">
-              {planUsage.usageLabel}
+            <p
+              className={`text-sm mt-1 font-mono tabular-nums ${
+                quotaProActive
+                  ? 'text-emerald-300'
+                  : freeUsage?.isWarning
+                  ? 'text-amber-300 font-semibold'
+                  : 'text-[#c8c8d4]'
+              }`}
+            >
+              {quotaProActive
+                ? 'Pro plan: Unlimited job cards'
+                : freeUsage
+                ? freeUsage.text
+                : `Free plan: ${FREE_PLAN_JOB_LIMIT} job cards/month`}
             </p>
           </div>
           <CreditCard className="h-6 w-6 text-violet-300" aria-hidden="true" />
@@ -193,16 +212,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div className="rounded-2xl border border-violet-500/25 bg-violet-950/20 p-4 text-sm text-[#e4e4ee] space-y-1">
           <p className="font-semibold text-white">
-            {planUsage.isPro
-              ? planUsage.expiryLabel
-                ? `Pro active till ${planUsage.expiryLabel}`
-                : 'Pro plan active'
+            {quotaProActive
+              ? quotaExpiryLabel
+                ? `Pro active till ${quotaExpiryLabel}`
+                : 'Pro plan active · Unlimited'
               : proPricing.isRenewal
               ? `Pro Renewal: Rs ${PRO_PLAN_PRICE_INR}/month - 30 days validity`
               : `Pro Offer: Rs ${PRO_FIRST_MONTH_PRICE_INR} first month, phir Rs ${PRO_PLAN_PRICE_INR}/month (50% OFF)`}
           </p>
           <p className="text-xs text-[#a9a9b8]">
-            {planUsage.isExpiredPro
+            {quotaProExpired
               ? 'Pichhla Pro plan expire ho gaya hai — abhi Free plan active hai. '
               : ''}
             Backend: {getStorageModeLabel()}. Purane job cards kabhi delete ya hide nahi hote.
@@ -210,11 +229,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         <div className="flex flex-col items-start gap-2.5">
-          {planUsage.isPro && (
+          {quotaProActive && (
             <div className="inline-flex items-center gap-2 min-h-[42px] rounded-2xl border border-emerald-500/40 bg-emerald-950/35 px-5 text-sm font-semibold text-emerald-200">
               <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
               <span>
-                {planUsage.expiryLabel ? `Pro active till ${planUsage.expiryLabel}` : 'Pro active'}
+                {quotaExpiryLabel ? `Pro active till ${quotaExpiryLabel}` : 'Pro active'}
               </span>
             </div>
           )}

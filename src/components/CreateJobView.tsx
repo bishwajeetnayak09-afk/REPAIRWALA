@@ -8,9 +8,10 @@ import {
 } from '../types/domain';
 import {
   calculateJobBilling,
-  evaluateMonthlyJobLimit,
   evaluateProOfferPricing,
+  formatFreePlanUsage,
   formatINR,
+  isProPlanActiveForQuota,
   validateUploadMetadata,
   verifyImageMagicBytes,
 } from '../utils/security';
@@ -19,9 +20,12 @@ import { TiltCard } from './TiltCard';
 interface CreateJobViewProps {
   shop: ShopProfile;
   currentJobCount: number;
-  monthlyJobCount: number;
+  monthlyJobCount: number | null;
+  monthlyCountLoading?: boolean;
   nextJobCode: string;
-  onSubmitJob: (input: CreateJobInput) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onSubmitJob: (
+    input: CreateJobInput,
+  ) => Promise<{ ok: true } | { ok: false; error: string; limitReached?: boolean }>;
   onOpenProModal: () => void;
   onCancel: () => void;
 }
@@ -29,6 +33,7 @@ interface CreateJobViewProps {
 export const CreateJobView: React.FC<CreateJobViewProps> = ({
   shop,
   monthlyJobCount,
+  monthlyCountLoading = false,
   onSubmitJob,
   onOpenProModal,
   onCancel,
@@ -49,6 +54,7 @@ export const CreateJobView: React.FC<CreateJobViewProps> = ({
   const [photoFilename, setPhotoFilename] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [formLimitHit, setFormLimitHit] = useState(false);
   const [saving, setSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -58,13 +64,15 @@ export const CreateJobView: React.FC<CreateJobViewProps> = ({
     null,
   );
 
-  const planUsage = evaluateMonthlyJobLimit(
-    shop.plan,
-    monthlyJobCount,
-    FREE_PLAN_JOB_LIMIT,
-    shop.planExpiresAt,
-  );
-  const limitReached = planUsage.limitReached;
+  const quotaProActive = isProPlanActiveForQuota(shop.plan, shop.planExpiresAt);
+  const freeUsage =
+    !quotaProActive && monthlyJobCount !== null
+      ? formatFreePlanUsage(monthlyJobCount, FREE_PLAN_JOB_LIMIT)
+      : null;
+  // Block only when backend count confirms 50/50 (or backend returned FREE_JOB_LIMIT_REACHED).
+  // If count is unknown/failed fetch (null), allow submission and let the backend decide.
+  const limitReached = Boolean(freeUsage?.limitReached) || (!quotaProActive && formLimitHit);
+  const proPricing = evaluateProOfferPricing(shop.hasSuccessfulPayment);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setUploadError(null);
@@ -106,6 +114,7 @@ export const CreateJobView: React.FC<CreateJobViewProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    setFormLimitHit(false);
     setSaving(true);
     const res = await onSubmitJob({
       customerName,
@@ -123,7 +132,11 @@ export const CreateJobView: React.FC<CreateJobViewProps> = ({
     });
     setSaving(false);
     if (!res.ok) {
+      // Never clear form fields on error; show Pro button if limit was reached
       setFormError(res.error);
+      if (res.limitReached) {
+        setFormLimitHit(true);
+      }
     }
   };
 
@@ -137,6 +150,19 @@ export const CreateJobView: React.FC<CreateJobViewProps> = ({
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-white mt-1">
             Naya Kaam Add Karo
           </h1>
+          <div className="mt-1 min-h-[20px]">
+            {quotaProActive ? null : freeUsage ? (
+              <p
+                className={`font-mono text-xs tabular-nums ${
+                  freeUsage.isWarning ? 'text-amber-300 font-semibold' : 'text-[#9b9ba8]'
+                }`}
+              >
+                {freeUsage.text}
+              </p>
+            ) : monthlyCountLoading ? (
+              <p className="font-mono text-xs text-[#7d7d8c]">Checking monthly usage...</p>
+            ) : null}
+          </div>
         </div>
         <button
           type="button"
@@ -158,7 +184,7 @@ export const CreateJobView: React.FC<CreateJobViewProps> = ({
             onClick={onOpenProModal}
             className="min-h-[40px] rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-4 text-xs sm:text-sm font-semibold text-white whitespace-nowrap cursor-pointer"
           >
-            {evaluateProOfferPricing(shop.hasSuccessfulPayment).buttonLabel}
+            {proPricing.buttonLabel}
           </button>
         </div>
       )}
@@ -398,7 +424,7 @@ export const CreateJobView: React.FC<CreateJobViewProps> = ({
             </span>
           </label>
 
-          {formError && (
+          {formError && !limitReached && (
             <div
               role="alert"
               className="flex items-start gap-2.5 rounded-2xl border border-rose-500/35 bg-rose-950/35 p-3.5 text-sm text-rose-200"

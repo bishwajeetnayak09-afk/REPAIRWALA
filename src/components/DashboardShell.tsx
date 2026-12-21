@@ -19,19 +19,25 @@ import type {
   PlanTier,
   ShopProfile,
 } from '../types/domain';
-import { FREE_PLAN_JOB_LIMIT, JOB_STATUS_ORDER } from '../types/domain';
+import {
+  FREE_LIMIT_REACHED_MESSAGE,
+  FREE_PLAN_JOB_LIMIT,
+  JOB_STATUS_ORDER,
+} from '../types/domain';
 import {
   buildWhatsAppUrl,
   calculateJobBilling,
   computeDashboardStats,
-  countJobsInCalendarMonth,
-  evaluateMonthlyJobLimit,
   evaluateProOfferPricing,
   filterKhataJobs,
+  formatFreePlanUsage,
   formatINR,
+  formatPlanExpiryDate,
   getLocalTodayIso,
   isJobAnonymized,
   isJobOverdue,
+  isProPlanActiveForQuota,
+  isProPlanExpired,
 } from '../utils/security';
 import { computeNextJobNo } from '../lib/repository';
 import { TiltCard } from './TiltCard';
@@ -44,8 +50,12 @@ interface DashboardShellProps {
   route: AppRoute;
   shop: ShopProfile;
   jobs: JobCard[];
+  monthlyJobCount: number | null;
+  monthlyCountLoading: boolean;
   onNavigate: (route: AppRoute) => void;
-  onCreateJob: (input: CreateJobInput) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onCreateJob: (
+    input: CreateJobInput,
+  ) => Promise<{ ok: true } | { ok: false; error: string; limitReached?: boolean }>;
   onUpdateJob: (
     jobId: string,
     updates: {
@@ -82,6 +92,8 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   route,
   shop,
   jobs,
+  monthlyJobCount,
+  monthlyCountLoading,
   onNavigate,
   onCreateJob,
   onUpdateJob,
@@ -97,20 +109,23 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('All');
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [showProModal, setShowProModal] = useState(false);
+  const [limitNoticeOpen, setLimitNoticeOpen] = useState(false);
 
   const todayIso = getLocalTodayIso();
   const stats = useMemo(() => computeDashboardStats(jobs, todayIso), [jobs, todayIso]);
-  const monthlyJobCount = useMemo(() => countJobsInCalendarMonth(jobs), [jobs]);
-  const planUsage = useMemo(
+
+  const quotaProActive = isProPlanActiveForQuota(shop.plan, shop.planExpiresAt);
+  const quotaProExpired = !quotaProActive && isProPlanExpired(shop.plan, shop.planExpiresAt);
+  const quotaExpiryLabel = quotaProActive ? formatPlanExpiryDate(shop.planExpiresAt) : '';
+  const freeUsage = useMemo(
     () =>
-      evaluateMonthlyJobLimit(
-        shop.plan,
-        monthlyJobCount,
-        FREE_PLAN_JOB_LIMIT,
-        shop.planExpiresAt,
-      ),
-    [shop.plan, shop.planExpiresAt, monthlyJobCount],
+      !quotaProActive && monthlyJobCount !== null
+        ? formatFreePlanUsage(monthlyJobCount, FREE_PLAN_JOB_LIMIT)
+        : null,
+    [quotaProActive, monthlyJobCount],
   );
+  const confirmedLimitReached = Boolean(freeUsage?.limitReached);
+
   const proPricing = useMemo(
     () => evaluateProOfferPricing(shop.hasSuccessfulPayment),
     [shop.hasSuccessfulPayment],
@@ -141,10 +156,19 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const khataJobs = useMemo(() => filterKhataJobs(jobs), [jobs]);
 
   const handleOpenJob = (jobId: string) => {
+    setLimitNoticeOpen(false);
     setSelectedJobId(jobId);
   };
 
   const handleNavClick = (target: AppRoute) => {
+    if (target === '/dashboard/new') {
+      if (confirmedLimitReached) {
+        setSelectedJobId(null);
+        setLimitNoticeOpen(true);
+        return;
+      }
+    }
+    setLimitNoticeOpen(false);
     setSelectedJobId(null);
     onNavigate(target);
   };
@@ -218,14 +242,28 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
         <div className="space-y-3 border-t border-white/[0.08] pt-4">
           <div className="text-xs text-[#8f8fa0] space-y-1">
             <p className="text-white font-medium truncate">{shop.ownerName}</p>
-            <p className="font-mono tabular-nums text-[#b4b4c0]">{planUsage.usageLabel}</p>
-            {planUsage.isExpiredPro && (
+            <div className="min-h-[18px]">
+              {quotaProActive ? (
+                <p className="font-mono text-emerald-300">Pro · Unlimited job cards</p>
+              ) : freeUsage ? (
+                <p
+                  className={`font-mono tabular-nums ${
+                    freeUsage.isWarning ? 'text-amber-300' : 'text-[#b4b4c0]'
+                  }`}
+                >
+                  {freeUsage.text}
+                </p>
+              ) : monthlyCountLoading ? (
+                <p className="font-mono text-[#7d7d8c]">Checking monthly usage...</p>
+              ) : null}
+            </div>
+            {quotaProExpired && (
               <p className="text-[11px] text-amber-300">Pro expired · Free plan active</p>
             )}
           </div>
-          {planUsage.isPro ? (
+          {quotaProActive ? (
             <div className="w-full rounded-xl border border-emerald-500/35 bg-emerald-950/35 px-3 py-2 text-[11px] font-medium text-emerald-200">
-              {planUsage.expiryLabel ? `Pro active till ${planUsage.expiryLabel}` : 'Pro active'}
+              {quotaExpiryLabel ? `Pro active till ${quotaExpiryLabel}` : 'Pro active · Unlimited'}
             </div>
           ) : (
             <button
@@ -265,6 +303,31 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
       {/* Main Content Canvas */}
       <main className="relative z-10 flex-1 lg:pl-64 px-4 sm:px-8 py-6 sm:py-8 pb-24 lg:pb-12">
         <div className="mx-auto max-w-6xl">
+          {limitNoticeOpen && confirmedLimitReached && (
+            <div
+              role="alert"
+              className="mb-6 rounded-2xl border border-amber-400/40 bg-amber-950/35 p-4 text-sm text-amber-100 flex flex-wrap items-center justify-between gap-3"
+            >
+              <span>{FREE_LIMIT_REACHED_MESSAGE}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowProModal(true)}
+                  className="min-h-[40px] rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-4 text-xs sm:text-sm font-semibold text-white whitespace-nowrap cursor-pointer"
+                >
+                  {proPricing.buttonLabel}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLimitNoticeOpen(false)}
+                  className="min-h-[40px] rounded-xl border border-amber-300/30 px-3 text-xs text-amber-100 hover:bg-amber-900/40 cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          )}
+
           {selectedJob ? (
             <JobDetailView
               shop={shop}
@@ -279,6 +342,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               shop={shop}
               currentJobCount={jobs.length}
               monthlyJobCount={monthlyJobCount}
+              monthlyCountLoading={monthlyCountLoading}
               nextJobCode={computeNextJobNo(jobs)}
               onSubmitJob={async (input) => {
                 const res = await onCreateJob(input);
@@ -411,6 +475,11 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                   </h1>
                   <p className="text-sm text-[#9b9ba8] mt-1 font-mono tabular-nums">
                     Total {jobs.length} jobs
+                    {freeUsage ? (
+                      <span className={freeUsage.isWarning ? ' text-amber-300' : ' text-[#b4b4c0]'}>
+                        {' '}· {freeUsage.text}
+                      </span>
+                    ) : null}
                   </p>
                 </div>
                 <button
@@ -561,20 +630,38 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                   <h1 className="font-display text-2xl sm:text-4xl font-bold text-white mt-1">
                     {displayShopName}
                   </h1>
-                  <p className="mt-1.5 font-mono text-xs sm:text-sm text-[#b4b4c0] tabular-nums">
-                    {planUsage.usageLabel}
-                    {planUsage.isExpiredPro && (
-                      <span className="text-amber-300"> · Pro expired</span>
-                    )}
-                  </p>
+                  <div className="mt-1.5 min-h-[20px]">
+                    {quotaProActive ? (
+                      <p className="font-mono text-xs sm:text-sm text-emerald-300">
+                        Unlimited job cards
+                      </p>
+                    ) : freeUsage ? (
+                      <p
+                        className={`font-mono text-xs sm:text-sm tabular-nums ${
+                          freeUsage.isWarning ? 'text-amber-300 font-semibold' : 'text-[#b4b4c0]'
+                        }`}
+                      >
+                        {freeUsage.text}
+                        {quotaProExpired && <span className="text-amber-300"> · Pro expired</span>}
+                      </p>
+                    ) : monthlyCountLoading ? (
+                      <p className="font-mono text-xs sm:text-sm text-[#7d7d8c]">
+                        Checking monthly usage...
+                      </p>
+                    ) : quotaProExpired ? (
+                      <p className="font-mono text-xs sm:text-sm text-amber-300">
+                        Pro expired · Free plan active
+                      </p>
+                    ) : null}
+                  </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2.5">
-                  {planUsage.isPro ? (
+                  {quotaProActive ? (
                     <>
                       <div className="inline-flex items-center justify-center min-h-[42px] sm:min-h-[46px] rounded-full border border-emerald-500/40 bg-emerald-950/35 px-4 sm:px-5 text-xs sm:text-sm font-semibold text-emerald-200 whitespace-nowrap">
-                        {planUsage.expiryLabel
-                          ? `Pro active till ${planUsage.expiryLabel}`
-                          : 'Pro active'}
+                        {quotaExpiryLabel
+                          ? `Pro active till ${quotaExpiryLabel}`
+                          : 'Pro active · Unlimited'}
                       </div>
                       <button
                         type="button"
@@ -749,7 +836,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
       {showProModal && (
         <ProPricingModal
           shop={shop}
-          monthlyJobCount={monthlyJobCount}
+          monthlyJobCount={monthlyJobCount ?? undefined}
           onRefreshShop={onRefreshShop}
           onPlanSynced={onPlanSynced}
           onNavigate={onNavigate}

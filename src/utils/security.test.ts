@@ -21,7 +21,11 @@ import {
   isJobAnonymized,
   isJobLockedAfterDelivery,
   isJobOverdue,
+  formatFreePlanUsage,
+  getIstMonthBoundsIso,
+  isFreeJobLimitReachedError,
   isProPlanActive,
+  isProPlanActiveForQuota,
   isProPlanExpired,
   isValidEmail,
   isValidIndianPhone,
@@ -291,6 +295,56 @@ test('monthly job counter and free/pro plan limit evaluator work per calendar mo
   const defaultFree = evaluateMonthlyJobLimit(undefined, 50, 50, null, ref.getTime());
   assert.equal(defaultFree.isPro, false);
   assert.equal(defaultFree.allowed, false);
+});
+
+test('IST month bounds, quota Active Pro check, usage formatting, and FREE_JOB_LIMIT_REACHED matcher', () => {
+  // 2026-12-31T18:00:00Z is 2026-12-31 23:30:00 IST -> still December 2026 IST
+  const decLateIst = getIstMonthBoundsIso(Date.parse('2026-12-31T18:00:00.000Z'));
+  assert.equal(decLateIst.istYear, 2026);
+  assert.equal(decLateIst.istMonth, 11);
+  assert.equal(decLateIst.startIso, '2026-11-30T18:30:00.000Z');
+  assert.equal(decLateIst.endIso, '2026-12-31T18:30:00.000Z');
+
+  // 2026-12-31T18:30:00Z is 2027-01-01 00:00:00 IST -> January 2027 IST
+  const janStartIst = getIstMonthBoundsIso(Date.parse('2026-12-31T18:30:00.000Z'));
+  assert.equal(janStartIst.istYear, 2027);
+  assert.equal(janStartIst.istMonth, 0);
+  assert.equal(janStartIst.startIso, '2026-12-31T18:30:00.000Z');
+  assert.equal(janStartIst.endIso, '2027-01-31T18:30:00.000Z');
+
+  // Backend-aligned quota Pro check: plan='pro' AND (plan_expires_at is null OR future)
+  const nowMs = Date.parse('2026-12-21T04:00:00.000Z');
+  assert.equal(isProPlanActiveForQuota('pro', null, nowMs), true);
+  assert.equal(isProPlanActiveForQuota('pro', '2027-01-01T00:00:00.000Z', nowMs), true);
+  assert.equal(isProPlanActiveForQuota('pro', '2026-12-01T00:00:00.000Z', nowMs), false);
+  assert.equal(isProPlanActiveForQuota('free', '2027-01-01T00:00:00.000Z', nowMs), false);
+  assert.equal(isProPlanActiveForQuota('free', null, nowMs), false);
+
+  // Usage formatter: exact text, warning >= 45, non-negative remaining
+  const u12 = formatFreePlanUsage(12, 50);
+  assert.equal(u12.text, '12 of 50 job cards used this month, 38 left');
+  assert.equal(u12.isWarning, false);
+  assert.equal(u12.limitReached, false);
+
+  const u45 = formatFreePlanUsage(45, 50);
+  assert.equal(u45.isWarning, true);
+  assert.equal(u45.limitReached, false);
+  assert.equal(u45.remaining, 5);
+
+  const u50 = formatFreePlanUsage(50, 50);
+  assert.equal(u50.isWarning, true);
+  assert.equal(u50.limitReached, true);
+  assert.equal(u50.remaining, 0);
+
+  const u55 = formatFreePlanUsage(55, 50);
+  assert.equal(u55.remaining, 0);
+  assert.equal(u55.text, '55 of 50 job cards used this month, 0 left');
+
+  // FREE_JOB_LIMIT_REACHED error matcher
+  assert.equal(isFreeJobLimitReachedError('FREE_JOB_LIMIT_REACHED'), true);
+  assert.equal(isFreeJobLimitReachedError('ERROR: free_job_limit_reached for shop'), true);
+  assert.equal(isFreeJobLimitReachedError('network timeout'), false);
+  assert.equal(isFreeJobLimitReachedError(null), false);
 });
 
 test('Pro offer pricing (Rs 49 vs Rs 99) depends strictly on successful payment records', () => {

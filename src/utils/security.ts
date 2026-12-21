@@ -791,6 +791,77 @@ export function formatPlanExpiryDate(planExpiresAt: string | null | undefined): 
   });
 }
 
+export const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000; // Fixed Asia/Kolkata (UTC+5:30)
+
+/**
+ * Computes UTC ISO boundaries [startIso, endIso) for the current Asia/Kolkata (IST) calendar month.
+ * Uses fixed UTC+5:30 shift and Date.UTC so it never depends on browser local timezone.
+ */
+export function getIstMonthBoundsIso(nowMs: number = Date.now()): {
+  startIso: string;
+  endIso: string;
+  istYear: number;
+  istMonth: number;
+} {
+  const shifted = new Date(nowMs + IST_OFFSET_MS);
+  const istYear = shifted.getUTCFullYear();
+  const istMonth = shifted.getUTCMonth();
+  const startUtcMs = Date.UTC(istYear, istMonth, 1) - IST_OFFSET_MS;
+  const endUtcMs = Date.UTC(istYear, istMonth + 1, 1) - IST_OFFSET_MS;
+  return {
+    startIso: new Date(startUtcMs).toISOString(),
+    endIso: new Date(endUtcMs).toISOString(),
+    istYear,
+    istMonth,
+  };
+}
+
+/**
+ * Backend-aligned Active Pro definition for the monthly free job quota:
+ * shops.plan = 'pro' AND (shops.plan_expires_at is null OR in the future).
+ */
+export function isProPlanActiveForQuota(
+  plan: PlanTier | string | null | undefined,
+  planExpiresAt: string | null | undefined,
+  nowMs: number = Date.now(),
+): boolean {
+  if (typeof plan !== 'string' || plan.trim().toLowerCase() !== 'pro') return false;
+  if (!planExpiresAt || typeof planExpiresAt !== 'string' || !planExpiresAt.trim()) {
+    return true;
+  }
+  const expiryMs = Date.parse(planExpiresAt);
+  if (Number.isNaN(expiryMs)) return false;
+  return expiryMs > nowMs;
+}
+
+/** Formats free-plan monthly job card usage with non-negative remaining count and warning flag (>= 45). */
+export function formatFreePlanUsage(
+  usedCount: number,
+  limit = FREE_PLAN_JOB_LIMIT,
+): {
+  used: number;
+  remaining: number;
+  isWarning: boolean;
+  limitReached: boolean;
+  text: string;
+} {
+  const used = Math.max(0, Math.floor(Number.isFinite(usedCount) ? usedCount : 0));
+  const remaining = Math.max(0, limit - used);
+  return {
+    used,
+    remaining,
+    isWarning: used >= 45,
+    limitReached: used >= limit,
+    text: `${used} of ${limit} job cards used this month, ${remaining} left`,
+  };
+}
+
+/** Detects the backend FREE_JOB_LIMIT_REACHED error message without leaking raw error codes to users. */
+export function isFreeJobLimitReachedError(errorMessage: unknown): boolean {
+  if (typeof errorMessage !== 'string') return false;
+  return errorMessage.toUpperCase().includes('FREE_JOB_LIMIT_REACHED');
+}
+
 /** Authoritative monthly free-plan quota evaluator (default free = 50 jobs/month). */
 export function evaluateMonthlyJobLimit(
   plan: PlanTier | string | null | undefined,
