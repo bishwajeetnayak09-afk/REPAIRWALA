@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronRight,
   IndianRupee,
@@ -27,19 +27,21 @@ import {
 import {
   buildWhatsAppUrl,
   calculateJobBilling,
+  calculateMonthlyProfit,
   computeDashboardStats,
   evaluateProOfferPricing,
   filterKhataJobs,
   formatFreePlanUsage,
   formatINR,
   formatPlanExpiryDate,
+  getIstMonthBoundsIso,
   getLocalTodayIso,
   isJobAnonymized,
   isJobOverdue,
   isProPlanActiveForQuota,
   isProPlanExpired,
 } from '../utils/security';
-import { computeNextJobNo } from '../lib/repository';
+import { computeNextJobNo, listJobExpensesForJobs } from '../lib/repository';
 import { TiltCard } from './TiltCard';
 import { CreateJobView } from './CreateJobView';
 import { JobDetailView } from './JobDetailView';
@@ -49,6 +51,7 @@ import { ProPricingModal } from './ProPricingModal';
 interface DashboardShellProps {
   route: AppRoute;
   shop: ShopProfile;
+  shopId: string;
   jobs: JobCard[];
   monthlyJobCount: number | null;
   monthlyCountLoading: boolean;
@@ -95,6 +98,7 @@ type StatusFilter = 'All' | JobStatus;
 export const DashboardShell: React.FC<DashboardShellProps> = ({
   route,
   shop,
+  shopId,
   jobs,
   monthlyJobCount,
   monthlyCountLoading,
@@ -115,6 +119,53 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [showProModal, setShowProModal] = useState(false);
   const [limitNoticeOpen, setLimitNoticeOpen] = useState(false);
+  const [monthlyProfit, setMonthlyProfit] = useState<number | null>(null);
+  const [monthlyProfitLoading, setMonthlyProfitLoading] = useState(true);
+  const [monthlyProfitError, setMonthlyProfitError] = useState(false);
+  const profitReqIdRef = useRef(0);
+
+  useEffect(() => {
+    const reqId = profitReqIdRef.current + 1;
+    profitReqIdRef.current = reqId;
+    let active = true;
+
+    const { startIso, endIso } = getIstMonthBoundsIso();
+    const startMs = Date.parse(startIso);
+    const endMs = Date.parse(endIso);
+    const deliveredIds = jobs
+      .filter((job) => {
+        if (job.status !== 'Delivered' || !job.delivered_at) return false;
+        const ms = Date.parse(job.delivered_at);
+        return !Number.isNaN(ms) && ms >= startMs && ms < endMs;
+      })
+      .map((job) => job.id);
+
+    setMonthlyProfitLoading(true);
+    setMonthlyProfitError(false);
+
+    listJobExpensesForJobs(deliveredIds, shopId)
+      .then((res) => {
+        if (!active || profitReqIdRef.current !== reqId) return;
+        setMonthlyProfitLoading(false);
+        if (!res.ok) {
+          setMonthlyProfit(null);
+          setMonthlyProfitError(true);
+          return;
+        }
+        const summary = calculateMonthlyProfit(jobs, res.data, startIso, endIso);
+        setMonthlyProfit(summary.profit);
+      })
+      .catch(() => {
+        if (!active || profitReqIdRef.current !== reqId) return;
+        setMonthlyProfitLoading(false);
+        setMonthlyProfit(null);
+        setMonthlyProfitError(true);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [shopId, jobs, selectedJobId, route]);
 
   const todayIso = getLocalTodayIso();
   const stats = useMemo(() => computeDashboardStats(jobs, todayIso), [jobs, todayIso]);
@@ -698,8 +749,8 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                 </div>
               </div>
 
-              {/* 4 KPI Floating Glass Cards (Zero Dummy Data: starts 0, 0, 0, ₹0) */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              {/* 5 KPI Floating Glass Cards (Zero Dummy Data: starts 0, 0, 0, ₹0, ₹0) */}
+              <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
                 <TiltCard maxTilt={4} className="p-5 sm:p-6">
                   <p className="text-xs sm:text-sm text-[#9b9ba8]">Aaj Ke Kaam</p>
                   <p className="font-mono text-3xl sm:text-4xl font-bold text-white mt-3 tabular-nums">
@@ -722,6 +773,24 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                   <p className="text-xs sm:text-sm text-[#9b9ba8]">Total Baki Paisa</p>
                   <p className="font-mono text-2xl sm:text-3xl font-bold text-violet-200 mt-3 tabular-nums">
                     {formatINR(stats.totalBakiPaisa)}
+                  </p>
+                </TiltCard>
+                <TiltCard maxTilt={4} className="p-5 sm:p-6 col-span-2 md:col-span-1">
+                  <p className="text-xs sm:text-sm text-[#9b9ba8]">Is Mahine Ka Profit</p>
+                  <p
+                    className={`font-mono text-2xl sm:text-3xl font-bold mt-3 tabular-nums ${
+                      monthlyProfitLoading || monthlyProfitError
+                        ? 'text-[#9b9ba8]'
+                        : monthlyProfit !== null && monthlyProfit < 0
+                        ? 'text-rose-300'
+                        : 'text-white'
+                    }`}
+                  >
+                    {monthlyProfitLoading
+                      ? '...'
+                      : monthlyProfitError || monthlyProfit === null
+                      ? '—'
+                      : formatINR(monthlyProfit)}
                   </p>
                 </TiltCard>
               </div>

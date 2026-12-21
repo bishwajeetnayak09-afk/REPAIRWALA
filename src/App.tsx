@@ -462,6 +462,7 @@ export default function App() {
         <DashboardShell
           route={route}
           shop={shop}
+          shopId={shop.id}
           jobs={jobs}
           monthlyJobCount={monthlyJobCount}
           monthlyCountLoading={monthlyCountLoading}

@@ -1571,3 +1571,44 @@ export async function deleteJobExpense(
 
   return { ok: true, data: { id: String((data as Record<string, unknown>).id ?? expenseId) } };
 }
+
+/**
+ * Fetches minimal expense rows (job_id, amount) for a list of job IDs scoped by shop_id.
+ * Returns empty array immediately without calling Supabase when jobIds is empty.
+ */
+export async function listJobExpensesForJobs(
+  jobIds: readonly string[],
+  shopId: string,
+): Promise<{ ok: true; data: { job_id: string; amount: number }[] } | { ok: false; error: string }> {
+  if (!Array.isArray(jobIds) || jobIds.length === 0) {
+    return { ok: true, data: [] };
+  }
+
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
+  const { data, error } = await supabase
+    .from('job_expenses')
+    .select('job_id, amount')
+    .eq('shop_id', shopId)
+    .in('job_id', jobIds as string[]);
+
+  if (error) {
+    return {
+      ok: false,
+      error: error.message || 'Monthly expenses load nahi ho paye.',
+    };
+  }
+
+  return {
+    ok: true,
+    data: (data ?? []).map((row) => {
+      const r = row as Record<string, unknown>;
+      const num = Number(r.amount ?? 0);
+      return {
+        job_id: String(r.job_id ?? ''),
+        amount: Number.isFinite(num) ? roundMoney(num) : 0,
+      };
+    }),
+  };
+}

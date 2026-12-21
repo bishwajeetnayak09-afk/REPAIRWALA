@@ -1110,3 +1110,59 @@ export function calculateJobProfit(
   return { base, totalExpense, profit, isEstimate };
 }
 
+/**
+ * Computes monthly profit for jobs Delivered within [startIso, endIso).
+ * Compares timestamps numerically via Date.parse; excludes invalid/null delivered_at and non-Delivered jobs.
+ * Final amount null/undefined counts as 0. Profit can be negative (never clamped).
+ */
+export function calculateMonthlyProfit(
+  jobs: readonly Pick<JobCard, 'id' | 'status' | 'delivered_at' | 'finalCost'>[],
+  expenses: readonly { job_id: string; amount?: number | null }[],
+  startIso: string,
+  endIso: string,
+): { profit: number; deliveredCount: number; totalFinal: number; totalExpense: number } {
+  const startMs = Date.parse(startIso);
+  const endMs = Date.parse(endIso);
+  if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
+    return { profit: 0, deliveredCount: 0, totalFinal: 0, totalExpense: 0 };
+  }
+
+  const includedIds = new Set<string>();
+  let deliveredCount = 0;
+  let totalFinal = 0;
+
+  for (const job of jobs) {
+    if (job.status !== 'Delivered') continue;
+    if (!job.delivered_at || typeof job.delivered_at !== 'string') continue;
+    const deliveredMs = Date.parse(job.delivered_at);
+    if (Number.isNaN(deliveredMs)) continue;
+    if (deliveredMs < startMs || deliveredMs >= endMs) continue;
+
+    includedIds.add(job.id);
+    deliveredCount += 1;
+
+    const finalVal =
+      job.finalCost !== null && job.finalCost !== undefined && Number.isFinite(Number(job.finalCost))
+        ? Number(job.finalCost)
+        : 0;
+    totalFinal = roundMoney(totalFinal + finalVal);
+  }
+
+  let totalExpense = 0;
+  for (const exp of expenses) {
+    if (!includedIds.has(exp.job_id)) continue;
+    const raw = exp.amount;
+    const expVal = raw === null || raw === undefined ? 0 : Number(raw);
+    if (Number.isFinite(expVal)) {
+      totalExpense = roundMoney(totalExpense + expVal);
+    }
+  }
+
+  return {
+    profit: roundMoney(totalFinal - totalExpense),
+    deliveredCount,
+    totalFinal,
+    totalExpense,
+  };
+}
+

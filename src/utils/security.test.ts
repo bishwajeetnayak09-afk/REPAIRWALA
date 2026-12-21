@@ -5,6 +5,7 @@ import {
   buildWhatsAppUrl,
   calculateJobBilling,
   calculateJobProfit,
+  calculateMonthlyProfit,
   canCancelJobStatus,
   canDeleteCustomerData,
   canMutateJobUpdate,
@@ -857,4 +858,71 @@ test('Phase 3 Profit calculateJobProfit and validateJobExpenseInput cover final,
     assert.equal(validExp.label, 'Bearing');
     assert.equal(validExp.amount, 250.5);
   }
+});
+
+test('Phase 3 Profit step 2 calculateMonthlyProfit filters IST month Delivered jobs, ignores unrelated expenses, allows negative profit', () => {
+  // Dec 2026 in Asia/Kolkata (UTC+5:30):
+  // start = 2026-11-30T18:30:00.000Z, end = 2026-12-31T18:30:00.000Z
+  const { startIso, endIso } = getIstMonthBoundsIso(Date.parse('2026-12-15T06:00:00.000Z'));
+
+  const jobs = [
+    // Delivered right at start of IST Dec month -> INCLUDED
+    { id: 'in-1', status: 'Delivered' as const, delivered_at: '2026-11-30T18:30:00.000Z', finalCost: 1500 },
+    // Delivered mid-month with null finalCost -> INCLUDED (counts as 0)
+    { id: 'in-2', status: 'Delivered' as const, delivered_at: '2026-12-10T10:00:00.000Z', finalCost: null },
+    // Delivered 1ms before IST month start (last month in IST) -> EXCLUDED
+    { id: 'prev-mo', status: 'Delivered' as const, delivered_at: '2026-11-30T18:29:59.999Z', finalCost: 5000 },
+    // Cancelled inside month -> EXCLUDED
+    { id: 'cancel-1', status: 'Cancelled' as const, delivered_at: '2026-12-12T10:00:00.000Z', finalCost: 3000 },
+    // Non-Delivered inside month -> EXCLUDED
+    { id: 'ready-1', status: 'Ready' as const, delivered_at: '2026-12-12T10:00:00.000Z', finalCost: 2000 },
+    // Null delivered_at -> EXCLUDED
+    { id: 'null-dt', status: 'Delivered' as const, delivered_at: null, finalCost: 1000 },
+    // Invalid delivered_at -> EXCLUDED
+    { id: 'bad-dt', status: 'Delivered' as const, delivered_at: 'not-a-timestamp', finalCost: 1000 },
+  ];
+
+  const expenses = [
+    { job_id: 'in-1', amount: 400 },
+    { job_id: 'in-1', amount: 100 },
+    { job_id: 'prev-mo', amount: 999 }, // ignored
+    { job_id: 'cancel-1', amount: 888 }, // ignored
+    { job_id: 'unknown', amount: 777 }, // ignored
+  ];
+
+  const res = calculateMonthlyProfit(jobs, expenses, startIso, endIso);
+  assert.deepEqual(res, {
+    profit: 1000,
+    deliveredCount: 2,
+    totalFinal: 1500,
+    totalExpense: 500,
+  });
+
+  // Negative profit (unclamped)
+  const loss = calculateMonthlyProfit(
+    [{ id: 'loss-1', status: 'Delivered', delivered_at: '2026-12-05T05:00:00.000Z', finalCost: 300 }],
+    [{ job_id: 'loss-1', amount: 550 }],
+    startIso,
+    endIso,
+  );
+  assert.deepEqual(loss, {
+    profit: -250,
+    deliveredCount: 1,
+    totalFinal: 300,
+    totalExpense: 550,
+  });
+
+  // No expenses
+  const noExp = calculateMonthlyProfit(
+    [{ id: 'ok-1', status: 'Delivered', delivered_at: '2026-12-05T05:00:00.000Z', finalCost: 800 }],
+    [],
+    startIso,
+    endIso,
+  );
+  assert.deepEqual(noExp, {
+    profit: 800,
+    deliveredCount: 1,
+    totalFinal: 800,
+    totalExpense: 0,
+  });
 });
