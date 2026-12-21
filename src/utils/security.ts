@@ -1166,3 +1166,33 @@ export function calculateMonthlyProfit(
   };
 }
 
+export const REVIEW_TEXT_MAX_LENGTH = 500;
+
+/** Validates customer review input: rating integer 1-5, optional text trimmed length <= 500. */
+export function validateReviewInput(
+  rating: unknown,
+  text: unknown,
+): { ok: true } | { ok: false; error: string } {
+  if (
+    typeof rating !== 'number' ||
+    !Number.isInteger(rating) ||
+    rating < 1 ||
+    rating > 5
+  ) {
+    return { ok: false, error: 'Kripya 1 se 5 ke beech star rating chunein.' };
+  }
+
+  if (text !== null && text !== undefined && typeof text !== 'string') {
+    return { ok: false, error: 'Review text valid nahi hai.' };
+  }
+  const trimmed = typeof text === 'string' ? text.trim() : '';
+  if (trimmed.length > REVIEW_TEXT_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `Review ${REVIEW_TEXT_MAX_LENGTH} characters se zyada nahi ho sakta.`,
+    };
+  }
+
+  return { ok: true };
+}
+

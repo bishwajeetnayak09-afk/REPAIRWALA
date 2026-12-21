@@ -1,10 +1,20 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Lock, Search, ShieldAlert, Wrench } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, CheckCircle2, Lock, Search, ShieldAlert, Star, Wrench } from 'lucide-react';
 import type { AppRoute, PublicTrackingResult } from '../types/domain';
 import { JOB_STATUS_ORDER } from '../types/domain';
-import { getRateLimitStatus, trackJobPublic } from '../lib/repository';
+import {
+  getJobReviewStatus,
+  getRateLimitStatus,
+  submitJobReview,
+  trackJobPublic,
+} from '../lib/repository';
 import { isSupabaseConfigured, SUPABASE_ENV_MISSING_MESSAGE } from '../lib/supabase';
-import { formatINR, getStatusProgressIndex } from '../utils/security';
+import {
+  formatINR,
+  getStatusProgressIndex,
+  REVIEW_TEXT_MAX_LENGTH,
+  validateReviewInput,
+} from '../utils/security';
 import { TiltCard } from './TiltCard';
 
 interface TrackingPageProps {
@@ -22,6 +32,15 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({ onNavigate }) => {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<PublicTrackingResult | null>(null);
   const [lockSeconds, setLockSeconds] = useState(0);
+  const [reviewState, setReviewState] = useState<'idle' | 'form' | 'submitted' | 'already'>('idle');
+  const [reviewRating, setReviewRating] = useState<number | null>(null);
+  const [reviewSavedRating, setReviewSavedRating] = useState<number | null>(null);
+  const [reviewText, setReviewText] = useState('');
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [reviewAlreadySubmitted, setReviewAlreadySubmitted] = useState(false);
+  const reviewLookupRef = useRef<{ jobCode: string; phone: string } | null>(null);
+  const reviewReqIdRef = useRef(0);
 
   useEffect(() => {
     const syncLock = () => {
@@ -35,17 +54,88 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({ onNavigate }) => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const reqId = reviewReqIdRef.current + 1;
+    reviewReqIdRef.current = reqId;
     setError(null);
     setResult(null);
+    setReviewState('idle');
+    setReviewRating(null);
+    setReviewSavedRating(null);
+    setReviewText('');
+    setReviewError(null);
+    setReviewAlreadySubmitted(false);
+    reviewLookupRef.current = null;
     setLoading(true);
-    const res = await trackJobPublic(jobCode, phone);
+    const submittedJobCode = jobCode;
+    const submittedPhone = phone;
+    const res = await trackJobPublic(submittedJobCode, submittedPhone);
     setLoading(false);
     if (res.ok) {
       setResult(res.result);
+      if (res.result.status === 'Delivered') {
+        reviewLookupRef.current = { jobCode: submittedJobCode, phone: submittedPhone };
+        const statusRes = await getJobReviewStatus(submittedJobCode, submittedPhone);
+        if (reviewReqIdRef.current !== reqId) return;
+        if (statusRes.ok && statusRes.data.ok) {
+          if (statusRes.data.has_review) {
+            setReviewSavedRating(statusRes.data.rating);
+            setReviewState('already');
+          } else {
+            setReviewState('form');
+          }
+        }
+        // If call fails or ok is false, keep reviewState = 'idle' (hide silently)
+      }
     } else {
       setError(res.error);
       const rl = getRateLimitStatus('track');
       setLockSeconds(rl.allowed ? 0 : Math.ceil(rl.remainingLockMs / 1000));
+    }
+  };
+
+  const handleReviewSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setReviewError(null);
+    const check = validateReviewInput(reviewRating, reviewText);
+    if (!check.ok || reviewRating === null) {
+      setReviewError(!check.ok ? check.error : 'Kripya 1 se 5 ke beech star rating chunein.');
+      return;
+    }
+    const creds = reviewLookupRef.current;
+    if (!creds) {
+      setReviewError('Job details dobara check karein aur fir try karein.');
+      return;
+    }
+
+    setSubmittingReview(true);
+    const res = await submitJobReview(creds.jobCode, creds.phone, reviewRating, reviewText);
+    setSubmittingReview(false);
+
+    if (!res.ok) {
+      setReviewError(res.error || 'Review submit nahi ho paya. Dobara try karein.');
+      return;
+    }
+
+    if (res.data.code === 'submitted') {
+      setReviewSavedRating(reviewRating);
+      setReviewState('submitted');
+    } else if (res.data.code === 'already_reviewed') {
+      setReviewState('already');
+      setReviewError(null);
+      setReviewSavedRating(null);
+      setReviewText('');
+      setReviewRating(null);
+      setReviewAlreadySubmitted(true);
+    } else if (res.data.code === 'not_delivered') {
+      setReviewError('Review sirf Delivered job par hi diya ja sakta hai.');
+    } else if (res.data.code === 'not_found') {
+      setReviewError('Job record verify nahi ho paya.');
+    } else if (res.data.code === 'invalid_rating') {
+      setReviewError('Kripya 1 se 5 ke beech star rating chunein.');
+    } else if (res.data.code === 'invalid_text') {
+      setReviewError(`Review ${REVIEW_TEXT_MAX_LENGTH} characters se zyada nahi ho sakta.`);
+    } else {
+      setReviewError('Review submit nahi ho paya. Dobara try karein.');
     }
   };
 
@@ -250,6 +340,122 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({ onNavigate }) => {
                     {formatINR(result.balanceAmount ?? 0)}
                   </p>
                 </div>
+              </div>
+            )}
+
+            {/* Customer Review Section (STRICTLY Delivered jobs only) */}
+            {result.status === 'Delivered' && reviewState !== 'idle' && (
+              <div className="border-t border-white/10 pt-5 space-y-4">
+                <h3 className="text-sm font-semibold text-white">Apna Experience Share Karein</h3>
+
+                {reviewState === 'submitted' || (reviewState === 'already' && !reviewAlreadySubmitted) ? (
+                  <div className="rounded-2xl border border-emerald-500/30 bg-emerald-950/25 p-4 space-y-2">
+                    {reviewSavedRating !== null && reviewSavedRating >= 1 && (
+                      <div
+                        className="flex items-center gap-1"
+                        aria-label={`Rated ${reviewSavedRating} out of 5 stars`}
+                      >
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <Star
+                            key={n}
+                            className={`h-5 w-5 ${
+                              n <= reviewSavedRating
+                                ? 'fill-amber-400 text-amber-400'
+                                : 'text-[#5e5e6c]'
+                            }`}
+                            aria-hidden="true"
+                          />
+                        ))}
+                      </div>
+                    )}
+                    <p className="text-sm font-medium text-emerald-200">
+                      Review dene ke liye dhanyavaad!
+                    </p>
+                  </div>
+                ) : reviewState === 'already' && reviewAlreadySubmitted ? (
+                  <div className="rounded-2xl border border-amber-400/35 bg-amber-950/25 p-4">
+                    <p className="text-sm font-medium text-amber-100">
+                      Is job ka review pehle hi mil gaya hai.
+                    </p>
+                  </div>
+                ) : (
+                  <form onSubmit={handleReviewSubmit} noValidate className="space-y-4">
+                    <div className="space-y-2">
+                      <span className="block text-xs font-medium text-[#b4b4c0]">Rating *</span>
+                      <div className="flex items-center gap-2" role="group" aria-label="Select star rating">
+                        {[1, 2, 3, 4, 5].map((n) => {
+                          const filled = reviewRating !== null && n <= reviewRating;
+                          return (
+                            <button
+                              key={n}
+                              type="button"
+                              disabled={submittingReview}
+                              aria-label={`${n} ${n === 1 ? 'star' : 'stars'}`}
+                              aria-pressed={reviewRating === n}
+                              onClick={() => {
+                                setReviewRating(n);
+                                if (reviewError) setReviewError(null);
+                              }}
+                              className="inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-white/15 bg-black/50 hover:border-amber-400/60 transition cursor-pointer disabled:opacity-50"
+                            >
+                              <Star
+                                className={`h-5 w-5 ${
+                                  filled ? 'fill-amber-400 text-amber-400' : 'text-[#7d7d8c]'
+                                }`}
+                                aria-hidden="true"
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="track-review-text"
+                          className="text-xs font-medium text-[#b4b4c0]"
+                        >
+                          Review (Optional)
+                        </label>
+                        <span className="font-mono text-[11px] text-[#8f8fa0] tabular-nums">
+                          {reviewText.trim().length}/{REVIEW_TEXT_MAX_LENGTH}
+                        </span>
+                      </div>
+                      <textarea
+                        id="track-review-text"
+                        rows={3}
+                        maxLength={REVIEW_TEXT_MAX_LENGTH}
+                        disabled={submittingReview}
+                        value={reviewText}
+                        onChange={(e) => {
+                          setReviewText(e.target.value);
+                          if (reviewError) setReviewError(null);
+                        }}
+                        placeholder="Service kaisi lagi? Apna experience likhein..."
+                        className="w-full rounded-2xl border border-white/15 bg-black/50 p-3.5 text-sm text-white placeholder:text-[#6e6e7d] focus:border-violet-400 focus:outline-none disabled:opacity-60"
+                      />
+                    </div>
+
+                    {reviewError && (
+                      <div
+                        role="alert"
+                        className="flex items-start gap-2 rounded-2xl border border-rose-500/35 bg-rose-950/35 p-3 text-xs sm:text-sm text-rose-200"
+                      >
+                        <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+                        <span>{reviewError}</span>
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={reviewRating === null || submittingReview}
+                      className="min-h-[46px] rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-6 text-sm font-semibold text-white transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {submittingReview ? 'Bhej rahe hain...' : 'Review Bhejo'}
+                    </button>
+                  </form>
+                )}
               </div>
             )}
           </div>

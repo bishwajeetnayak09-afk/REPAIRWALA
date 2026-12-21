@@ -44,6 +44,7 @@ import {
   validateCreateJobInput,
   validateDeliveredPaymentAddition,
   validateJobExpenseInput,
+  validateReviewInput,
   validateUploadMetadata,
   verifyImageMagicBytes,
 } from './security';
@@ -925,4 +926,24 @@ test('Phase 3 Profit step 2 calculateMonthlyProfit filters IST month Delivered j
     totalFinal: 800,
     totalExpense: 0,
   });
+});
+
+test('Phase 3 Review Box validateReviewInput enforces integer rating 1-5 and optional text <= 500 trimmed chars', () => {
+  for (const r of [1, 2, 3, 4, 5]) {
+    assert.equal(validateReviewInput(r, '').ok, true);
+    assert.equal(validateReviewInput(r, null).ok, true);
+    assert.equal(validateReviewInput(r, undefined).ok, true);
+    assert.equal(validateReviewInput(r, 'Bahut badhiya service!').ok, true);
+  }
+  assert.equal(validateReviewInput(5, `  ${'a'.repeat(500)}  `).ok, true);
+
+  assert.equal(validateReviewInput(0, 'ok').ok, false);
+  assert.equal(validateReviewInput(6, 'ok').ok, false);
+  assert.equal(validateReviewInput(-1, 'ok').ok, false);
+  assert.equal(validateReviewInput(3.5, 'ok').ok, false);
+  assert.equal(validateReviewInput(null, 'ok').ok, false);
+  assert.equal(validateReviewInput(undefined, 'ok').ok, false);
+  assert.equal(validateReviewInput('5', 'ok').ok, false);
+
+  assert.equal(validateReviewInput(4, 'a'.repeat(501)).ok, false);
 });

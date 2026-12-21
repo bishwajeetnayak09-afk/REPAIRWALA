@@ -9,6 +9,7 @@ import {
   MessageCircle,
   Printer,
   ShieldAlert,
+  Star,
   Trash2,
   X,
   XCircle,
@@ -26,6 +27,7 @@ import {
   deleteJobExpense,
   listJobExpenses,
   listJobHistory,
+  listJobReview,
 } from '../lib/repository';
 import {
   buildWhatsAppUrl,
@@ -118,6 +120,13 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
   const [addingExpense, setAddingExpense] = useState(false);
   const [confirmDeleteExpenseId, setConfirmDeleteExpenseId] = useState<string | null>(null);
   const [deletingExpenseId, setDeletingExpenseId] = useState<string | null>(null);
+  const [customerReview, setCustomerReview] = useState<{
+    rating: number;
+    review_text: string | null;
+    created_at: string;
+  } | null>(null);
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const [reviewFetchError, setReviewFetchError] = useState<string | null>(null);
 
   // Keep form synced whenever user opens a different job card or job status/fields update
   useEffect(() => {
@@ -210,6 +219,34 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
       active = false;
     };
   }, [job.id, shop.id]);
+
+  useEffect(() => {
+    if (job.status !== 'Delivered') {
+      setCustomerReview(null);
+      setReviewLoading(false);
+      setReviewFetchError(null);
+      return;
+    }
+
+    let active = true;
+    setReviewLoading(true);
+    setReviewFetchError(null);
+
+    listJobReview(job.id, shop.id).then((res) => {
+      if (!active) return;
+      setReviewLoading(false);
+      if (res.ok) {
+        setCustomerReview(res.data);
+      } else {
+        setCustomerReview(null);
+        setReviewFetchError(res.error);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [job.id, shop.id, job.status]);
 
   const formatHistoryLabel = (entry: JobHistoryEntry): string => {
     switch (entry.event_type) {
@@ -1062,6 +1099,63 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* Owner-Only Customer Review (Delivered jobs only, above Kharcha aur Profit) */}
+      {job.status === 'Delivered' && (
+        <section
+          aria-labelledby="customer-review-heading"
+          className="no-print rw-glass rounded-3xl p-6 space-y-3"
+        >
+          <div className="flex items-center gap-2">
+            <Star className="h-4 w-4 text-amber-400 shrink-0" aria-hidden="true" />
+            <h3 id="customer-review-heading" className="text-sm font-semibold text-white">
+              Customer Review
+            </h3>
+          </div>
+
+          {reviewLoading ? (
+            <p className="text-xs text-[#9b9ba8]">Review load ho raha hai...</p>
+          ) : reviewFetchError ? (
+            <p role="alert" className="text-xs text-rose-300">
+              {reviewFetchError}
+            </p>
+          ) : !customerReview ? (
+            <p className="text-xs text-[#9b9ba8]">Abhi review nahi aaya.</p>
+          ) : (
+            <div className="space-y-2">
+              <div
+                className="flex items-center gap-1"
+                aria-label={`Rated ${customerReview.rating} out of 5 stars`}
+              >
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <Star
+                    key={n}
+                    className={`h-4 w-4 ${
+                      n <= customerReview.rating
+                        ? 'fill-amber-400 text-amber-400'
+                        : 'text-[#5e5e6c]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                ))}
+                <span className="ml-1.5 font-mono text-xs text-[#b4b4c0]">
+                  {customerReview.rating}/5
+                </span>
+              </div>
+              {customerReview.review_text && (
+                <p className="text-sm text-[#e4e4ec] leading-relaxed">
+                  {customerReview.review_text}
+                </p>
+              )}
+              {formatIstDateTime(customerReview.created_at) && (
+                <p className="font-mono text-[11px] text-[#8f8fa0]">
+                  {formatIstDateTime(customerReview.created_at)} (IST)
+                </p>
+              )}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Kharcha aur Profit (Owner-Only — never shown on customer tracking or printed bill) */}
       <section aria-labelledby="job-profit-heading" className="no-print rw-glass rounded-3xl p-6 space-y-4">

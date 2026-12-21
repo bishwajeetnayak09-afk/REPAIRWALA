@@ -54,6 +54,7 @@ import {
   validateDeliveredPaymentAddition,
   validateJobExpenseInput,
   validateMoneyAmount,
+  validateReviewInput,
 } from '../utils/security';
 
 const RATE_LIMIT_PREFIX = 'rw_rl_';
@@ -1610,5 +1611,125 @@ export async function listJobExpensesForJobs(
         amount: Number.isFinite(num) ? roundMoney(num) : 0,
       };
     }),
+  };
+}
+
+/**
+ * Submits a customer review strictly via the submit_job_review RPC.
+ * Never inserts into public.job_reviews directly. Never logs phone or job code.
+ */
+export async function submitJobReview(
+  jobCode: string,
+  phone: string,
+  rating: number,
+  text: string,
+): Promise<{ ok: true; data: { ok: boolean; code: string } } | { ok: false; error: string }> {
+  const check = validateReviewInput(rating, text);
+  if (!check.ok) return check;
+
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
+  const { data, error } = await supabase.rpc('submit_job_review', {
+    p_job_code: jobCode.trim().toUpperCase(),
+    p_phone: phone.trim(),
+    p_rating: rating,
+    p_review_text: typeof text === 'string' ? text.trim() : '',
+  });
+
+  if (error) {
+    return { ok: false, error: error.message || 'Review submit nahi ho paya.' };
+  }
+
+  const row = (data ?? {}) as Record<string, unknown>;
+  return {
+    ok: true,
+    data: {
+      ok: Boolean(row.ok),
+      code: typeof row.code === 'string' ? row.code : '',
+    },
+  };
+}
+
+/**
+ * Checks whether a delivered job already has a review via get_job_review_status RPC.
+ * Never logs phone or job code.
+ */
+export async function getJobReviewStatus(
+  jobCode: string,
+  phone: string,
+): Promise<
+  { ok: true; data: { ok: boolean; has_review: boolean; rating: number | null } } | { ok: false; error: string }
+> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
+  const { data, error } = await supabase.rpc('get_job_review_status', {
+    p_job_code: jobCode.trim().toUpperCase(),
+    p_phone: phone.trim(),
+  });
+
+  if (error) {
+    return { ok: false, error: error.message || 'Review status load nahi ho paya.' };
+  }
+
+  const row = (data ?? {}) as Record<string, unknown>;
+  const rawRating = row.rating;
+  const rating =
+    rawRating !== null && rawRating !== undefined && Number.isFinite(Number(rawRating))
+      ? Math.round(Number(rawRating))
+      : null;
+
+  return {
+    ok: true,
+    data: {
+      ok: Boolean(row.ok),
+      has_review: Boolean(row.has_review),
+      rating,
+    },
+  };
+}
+
+/**
+ * Owner read-only SELECT from public.job_reviews for a single job card scoped by shop_id.
+ * Never inserts, updates, or deletes job_reviews.
+ */
+export async function listJobReview(
+  jobId: string,
+  shopId: string,
+): Promise<
+  | { ok: true; data: { rating: number; review_text: string | null; created_at: string } | null }
+  | { ok: false; error: string }
+> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
+  const { data, error } = await supabase
+    .from('job_reviews')
+    .select('rating, review_text, created_at')
+    .eq('job_id', jobId)
+    .eq('shop_id', shopId)
+    .maybeSingle();
+
+  if (error) {
+    return { ok: false, error: error.message || 'Customer review load nahi ho paya.' };
+  }
+
+  if (!data) {
+    return { ok: true, data: null };
+  }
+
+  const row = data as Record<string, unknown>;
+  const ratingNum = Number(row.rating ?? 0);
+  return {
+    ok: true,
+    data: {
+      rating: Number.isFinite(ratingNum) ? Math.round(ratingNum) : 0,
+      review_text:
+        typeof row.review_text === 'string' && row.review_text.trim()
+          ? row.review_text
+          : null,
+      created_at: typeof row.created_at === 'string' ? row.created_at : '',
+    },
   };
 }
