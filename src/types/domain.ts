@@ -74,6 +74,29 @@ export interface JobCard {
   updatedAt: string;
 }
 
+export type JobHistoryEventType =
+  | 'created'
+  | 'status_changed'
+  | 'payment_updated'
+  | 'amount_updated'
+  | 'details_updated'
+  | 'customer_data_deleted';
+
+export interface JobHistoryEntry {
+  id: string;
+  job_id: string;
+  shop_id: string;
+  event_type: JobHistoryEventType | string;
+  old_status: string | null;
+  new_status: string | null;
+  old_paid_amount: number | null;
+  new_paid_amount: number | null;
+  old_final_amount: number | null;
+  new_final_amount: number | null;
+  changed_fields: string[];
+  created_at: string;
+}
+
 export interface PublicTrackingResult {
   jobCode: string;
   shopName: string;

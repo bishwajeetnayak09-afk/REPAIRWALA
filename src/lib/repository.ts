@@ -3,6 +3,7 @@ import type {
   CreateJobInput,
   ItemCategory,
   JobCard,
+  JobHistoryEntry,
   JobStatus,
   PaymentIntentRecord,
   PlanTier,
@@ -1402,4 +1403,62 @@ export async function wipeAllShopJobs(
   const { error } = await supabase.from('jobs').delete().eq('shop_id', shopId);
   if (error) return { ok: false, error: error.message || 'Delete fail hua.' };
   return { ok: true };
+}
+
+function parseNullableNumber(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const num = Number(raw);
+  return Number.isFinite(num) ? roundMoney(num) : null;
+}
+
+function mapJobHistoryRow(row: Record<string, unknown>): JobHistoryEntry {
+  return {
+    id: String(row.id ?? ''),
+    job_id: String(row.job_id ?? ''),
+    shop_id: String(row.shop_id ?? ''),
+    event_type: String(row.event_type ?? ''),
+    old_status: typeof row.old_status === 'string' && row.old_status.trim() ? row.old_status : null,
+    new_status: typeof row.new_status === 'string' && row.new_status.trim() ? row.new_status : null,
+    old_paid_amount: parseNullableNumber(row.old_paid_amount),
+    new_paid_amount: parseNullableNumber(row.new_paid_amount),
+    old_final_amount: parseNullableNumber(row.old_final_amount),
+    new_final_amount: parseNullableNumber(row.new_final_amount),
+    changed_fields: Array.isArray(row.changed_fields)
+      ? row.changed_fields.filter((v): v is string => typeof v === 'string')
+      : [],
+    created_at: typeof row.created_at === 'string' ? row.created_at : '',
+  };
+}
+
+/**
+ * Read-only owner history fetch from public.job_history.
+ * Never inserts, updates, or deletes history rows.
+ */
+export async function listJobHistory(
+  jobId: string,
+  shopId: string,
+): Promise<{ ok: true; data: JobHistoryEntry[] } | { ok: false; error: string }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
+  const { data, error } = await supabase
+    .from('job_history')
+    .select(
+      'id, job_id, shop_id, event_type, old_status, new_status, old_paid_amount, new_paid_amount, old_final_amount, new_final_amount, changed_fields, created_at',
+    )
+    .eq('job_id', jobId)
+    .eq('shop_id', shopId)
+    .order('created_at', { ascending: true });
+
+  if (error) {
+    return {
+      ok: false,
+      error: error.message || 'Job history load nahi ho payi.',
+    };
+  }
+
+  return {
+    ok: true,
+    data: (data ?? []).map((row) => mapJobHistoryRow(row as Record<string, unknown>)),
+  };
 }

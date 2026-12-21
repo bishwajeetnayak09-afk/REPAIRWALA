@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   CheckCircle2,
+  History,
   Lock,
   MessageCircle,
   Printer,
@@ -11,8 +12,9 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { JobCard, JobStatus, ShopProfile } from '../types/domain';
+import type { JobCard, JobHistoryEntry, JobStatus, ShopProfile } from '../types/domain';
 import { JOB_STATUS_ORDER } from '../types/domain';
+import { listJobHistory } from '../lib/repository';
 import {
   buildWhatsAppUrl,
   calculateJobBilling,
@@ -90,6 +92,9 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
   const [cancelReason, setCancelReason] = useState('');
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [cancellingJob, setCancellingJob] = useState(false);
+  const [historyEntries, setHistoryEntries] = useState<JobHistoryEntry[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
 
   // Keep form synced whenever user opens a different job card or job status/fields update
   useEffect(() => {
@@ -135,6 +140,50 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [showCancelModal, cancellingJob]);
+
+  useEffect(() => {
+    let active = true;
+    setHistoryLoading(true);
+    setHistoryError(null);
+
+    listJobHistory(job.id, shop.id).then((res) => {
+      if (!active) return;
+      setHistoryLoading(false);
+      if (res.ok) {
+        setHistoryEntries(res.data);
+      } else {
+        setHistoryEntries([]);
+        setHistoryError(res.error);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [job.id, shop.id, job.updatedAt]);
+
+  const formatHistoryLabel = (entry: JobHistoryEntry): string => {
+    switch (entry.event_type) {
+      case 'created':
+        return 'Job bana';
+      case 'status_changed':
+        return `Status: ${entry.old_status ?? '—'} → ${entry.new_status ?? '—'}`;
+      case 'payment_updated':
+        return `Payment: ${formatINR(entry.old_paid_amount ?? 0)} → ${formatINR(
+          entry.new_paid_amount ?? 0,
+        )}`;
+      case 'amount_updated':
+        return `Amount badla: ${formatINR(entry.old_final_amount ?? 0)} → ${formatINR(
+          entry.new_final_amount ?? 0,
+        )}`;
+      case 'details_updated':
+        return 'Details update hue';
+      case 'customer_data_deleted':
+        return 'Customer data delete hua';
+      default:
+        return 'Details update hue';
+    }
+  };
 
   const isDeliveredLocked = isJobLockedAfterDelivery(job.status);
   const isCancelledLocked = job.status === 'Cancelled';
@@ -917,6 +966,48 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* Job History Timeline (Owner Read-Only — shown for Delivered, Cancelled, and anonymised jobs too) */}
+      <section aria-labelledby="job-history-heading" className="no-print rw-glass rounded-3xl p-6 space-y-4">
+        <div className="flex items-center gap-2">
+          <History className="h-4 w-4 text-violet-300 shrink-0" aria-hidden="true" />
+          <h3 id="job-history-heading" className="text-sm font-semibold text-white">
+            Job History
+          </h3>
+        </div>
+
+        {historyLoading ? (
+          <p className="text-xs text-[#9b9ba8]">History load ho rahi hai...</p>
+        ) : historyError ? (
+          <p role="alert" className="text-xs text-rose-300">
+            {historyError}
+          </p>
+        ) : historyEntries.length === 0 ? (
+          <p className="text-xs text-[#9b9ba8]">Abhi koi history nahi hai.</p>
+        ) : (
+          <ol className="relative border-l border-white/10 ml-2 space-y-4">
+            {historyEntries.map((entry) => {
+              const istTime = formatIstDateTime(entry.created_at);
+              return (
+                <li key={entry.id} className="pl-5 relative">
+                  <span
+                    aria-hidden="true"
+                    className="absolute -left-[5px] top-1.5 h-2.5 w-2.5 rounded-full bg-violet-400 ring-4 ring-[#0b0b12]"
+                  />
+                  <p className="text-sm font-medium text-white leading-snug">
+                    {formatHistoryLabel(entry)}
+                  </p>
+                  {istTime && (
+                    <p className="font-mono text-[11px] text-[#8f8fa0] mt-0.5">
+                      {istTime} (IST)
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </section>
 
       {showBillModal && (
         <PrintableBillModal
