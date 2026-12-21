@@ -23,6 +23,7 @@ import {
   SUPABASE_ENV_MISSING_MESSAGE,
 } from './supabase';
 import { fetchShopHasSuccessfulPayment } from './razorpayPayment';
+import { isEmailNotConfirmedError } from '../utils/passwordReset';
 import {
   calculateJobBilling,
   canDeleteCustomerData,
@@ -404,7 +405,7 @@ export async function signupWithEmail(params: {
   password: string;
   dpdpConsent: boolean;
 }): Promise<
-  | { ok: true; user: AuthUser | null; needsEmailConfirmation: boolean }
+  | { ok: true; user: AuthUser | null; needsEmailConfirmation: boolean; email: string }
   | { ok: false; error: string }
 > {
   const supabase = getSupabaseClient();
@@ -449,6 +450,7 @@ export async function signupWithEmail(params: {
       ok: true,
       user: null,
       needsEmailConfirmation: true,
+      email,
     };
   }
 
@@ -456,13 +458,17 @@ export async function signupWithEmail(params: {
     ok: true,
     user: { id: data.user.id, email: data.user.email ?? email },
     needsEmailConfirmation: false,
+    email: data.user.email ?? email,
   };
 }
 
 export async function loginWithEmail(
   emailRaw: string,
   password: string,
-): Promise<{ ok: true; user: AuthUser } | { ok: false; error: string }> {
+): Promise<
+  | { ok: true; user: AuthUser }
+  | { ok: false; error: string; needsEmailConfirmation?: boolean; email?: string }
+> {
   const supabase = getSupabaseClient();
   if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
 
@@ -490,12 +496,13 @@ export async function loginWithEmail(
 
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
   if (error || !data.user) {
-    const msg = error?.message ?? '';
-    // Do not penalize rate limit solely for unverified email notice
-    if (/email not confirmed/i.test(msg)) {
+    // Do not penalize rate limit for unconfirmed email; let UI switch to OTP verification
+    if (isEmailNotConfirmedError(error)) {
       return {
         ok: false,
-        error: 'Pehle apna email inbox check karke account verify karo, phir login karein.',
+        error: 'Email abhi verify nahi hua hai. Apna 6-digit verification code daalein.',
+        needsEmailConfirmation: true,
+        email,
       };
     }
     const next = bumpRateLimit('auth');

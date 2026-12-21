@@ -171,7 +171,9 @@ export default function App() {
     const unsubscribe = subscribeToAuthChanges((nextUser, event) => {
       if (!mounted) return;
       if (event === 'PASSWORD_RECOVERY') {
-        navigate('/reset-password');
+        if (typeof window === 'undefined' || window.location.pathname !== '/forgot-password') {
+          navigate('/reset-password');
+        }
         return;
       }
       if (!nextUser) {
@@ -432,6 +434,10 @@ export default function App() {
           onClearExternalNotice={() => setLoginNotice(null)}
           onNavigate={navigate}
           onAuthenticated={handleAuthenticated}
+          onPasswordUpdated={(msg) => {
+            setLoginNotice(msg);
+            navigate('/login');
+          }}
         />
       ) : isProtectedRoute(route) && shop ? (
         <DashboardShell

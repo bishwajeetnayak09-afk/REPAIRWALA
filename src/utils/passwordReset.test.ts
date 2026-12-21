@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  formatOtpVerifyError,
+  isEmailNotConfirmedError,
   isRecoverySessionError,
   parseRecoveryUrlState,
+  sanitizeOtpInput,
   validateNewPasswordPair,
+  validateOtpCode,
   validateResetEmail,
 } from './passwordReset';
 
@@ -58,4 +62,21 @@ test('isRecoverySessionError distinguishes expired/missing session errors from p
     isRecoverySessionError('New password should be different from the old password.'),
     false,
   );
+});
+
+test('OTP helpers sanitize pasted digits, enforce 6 digits, detect unconfirmed email, and format errors', () => {
+  assert.equal(sanitizeOtpInput('123 456'), '123456');
+  assert.equal(sanitizeOtpInput('Code: 98-76-54 extra 12'), '987654');
+  assert.equal(sanitizeOtpInput('12ab'), '12');
+
+  assert.equal(validateOtpCode('12345').ok, false);
+  assert.deepEqual(validateOtpCode('123 456'), { ok: true, token: '123456' });
+
+  assert.equal(isEmailNotConfirmedError({ code: 'email_not_confirmed', message: 'Denied' }), true);
+  assert.equal(isEmailNotConfirmedError({ message: 'Email not confirmed' }), true);
+  assert.equal(isEmailNotConfirmedError({ code: 'invalid_credentials', message: 'Bad login' }), false);
+
+  assert.match(formatOtpVerifyError({ code: 'otp_expired', message: 'Token has expired' }), /expire/i);
+  assert.match(formatOtpVerifyError({ message: 'Invalid token' }), /galat|expire/i);
+  assert.match(formatOtpVerifyError({ code: 'over_email_send_rate_limit' }), /attempts/i);
 });

@@ -1,7 +1,7 @@
 import { isValidEmail } from './security';
 
 export const GENERIC_RESET_SENT_MESSAGE =
-  'If an account exists with this email, a password reset link has been sent. Please check your inbox and spam folder.';
+  'If an account exists with this email, a 6-digit verification code has been sent. Please check your inbox and spam folder.';
 
 export const INVALID_OR_EXPIRED_RESET_MESSAGE =
   'This reset link is invalid or expired. Please request a new one.';
@@ -10,6 +10,52 @@ export const PASSWORD_UPDATED_MESSAGE =
   'Password updated successfully. Please login with your new password.';
 
 export const MIN_RESET_PASSWORD_LENGTH = 6;
+export const OTP_LENGTH = 6;
+export const OTP_RESEND_COOLDOWN_SECONDS = 60;
+
+/** Extracts up to 6 numeric digits from typed or pasted OTP text (e.g. "123 456" -> "123456"). */
+export function sanitizeOtpInput(raw: string): string {
+  return raw.replace(/\D/g, '').slice(0, OTP_LENGTH);
+}
+
+export function validateOtpCode(
+  raw: string,
+): { ok: true; token: string } | { ok: false; error: string } {
+  const token = sanitizeOtpInput(raw);
+  if (token.length !== OTP_LENGTH) {
+    return { ok: false, error: `Please enter the ${OTP_LENGTH}-digit code from your email.` };
+  }
+  return { ok: true, token };
+}
+
+/** Detects Supabase unconfirmed-email login errors from either error code or message. */
+export function isEmailNotConfirmedError(
+  error: { code?: string | null; message?: string | null } | null | undefined,
+): boolean {
+  if (!error) return false;
+  const code = typeof error.code === 'string' ? error.code.trim().toLowerCase() : '';
+  if (code === 'email_not_confirmed') return true;
+  const msg = typeof error.message === 'string' ? error.message : '';
+  return /email\s+not\s+confirmed|email_not_confirmed/i.test(msg);
+}
+
+/** Converts Supabase verifyOtp errors into clear retry/resend guidance. */
+export function formatOtpVerifyError(
+  error: { code?: string | null; message?: string | null } | null | undefined,
+): string {
+  const code = typeof error?.code === 'string' ? error.code.trim().toLowerCase() : '';
+  const msg = typeof error?.message === 'string' ? error.message : '';
+  if (code === 'otp_expired' || /expired/i.test(msg)) {
+    return 'Yeh code expire ho gaya hai. Resend code button se naya 6-digit code mangwayein.';
+  }
+  if (code === 'over_email_send_rate_limit' || /rate limit|too many requests/i.test(msg)) {
+    return 'Bahut zyada attempts ho gaye. Thodi der baad dobara try karein.';
+  }
+  if (/invalid|token|otp/i.test(msg) || code === 'otp_disabled') {
+    return 'Galat ya expire code hai. Code check karke dobara try karein ya Resend code dabayein.';
+  }
+  return msg || 'Code verify nahi ho paya. Dobara try karein ya Resend code dabayein.';
+}
 
 export function validateResetEmail(
   rawEmail: string,
