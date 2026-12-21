@@ -1,9 +1,10 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Printer, X } from 'lucide-react';
 import type { JobCard, ShopProfile } from '../types/domain';
 import { calculateJobBilling, formatINR, isJobAnonymized } from '../utils/security';
 import { LogoMark } from './LogoMark';
+import { ShopLogoImage, type ShopLogoLoadStatus } from './ShopLogoImage';
 
 function getShopInitials(shopName: string): string {
   const words = shopName
@@ -49,6 +50,15 @@ export const PrintableBillModal: React.FC<PrintableBillModalProps> = ({
   const shopPhoneDisplay = shop.phone?.trim() ? `+91 ${shop.phone.trim()}` : '';
   const shopAddressDisplay = shop.address?.trim() || '';
   const shopInitials = getShopInitials(shopNameDisplay);
+  const [logoStatus, setLogoStatus] = useState<ShopLogoLoadStatus>(
+    shop.logoPath ? 'loading' : 'none',
+  );
+  const [preparingPrint, setPreparingPrint] = useState(false);
+  const logoImgRef = useRef<HTMLImageElement | null>(null);
+
+  const handleLogoStatusChange = useCallback((next: ShopLogoLoadStatus) => {
+    setLogoStatus(next);
+  }, []);
 
   useEffect(() => {
     document.body.classList.add('rw-bill-modal-open');
@@ -62,7 +72,24 @@ export const PrintableBillModal: React.FC<PrintableBillModalProps> = ({
     };
   }, [onClose]);
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
+    if (preparingPrint) return;
+    const img = logoImgRef.current;
+    if (img && !img.complete) {
+      setPreparingPrint(true);
+      await new Promise<void>((resolve) => {
+        const timer = window.setTimeout(resolve, 2500);
+        const done = () => {
+          window.clearTimeout(timer);
+          resolve();
+        };
+        img.addEventListener('load', done, { once: true });
+        img.addEventListener('error', done, { once: true });
+      });
+      setPreparingPrint(false);
+    } else if (img && typeof img.decode === 'function') {
+      await img.decode().catch(() => {});
+    }
     window.print();
   };
 
@@ -88,11 +115,16 @@ export const PrintableBillModal: React.FC<PrintableBillModalProps> = ({
           <div className="flex items-center gap-2.5">
             <button
               type="button"
+              disabled={preparingPrint || logoStatus === 'loading'}
               onClick={handlePrint}
-              className="inline-flex items-center gap-2 min-h-[40px] rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-4 text-xs sm:text-sm font-semibold text-white transition cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-2 min-h-[40px] rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-4 text-xs sm:text-sm font-semibold text-white transition cursor-pointer whitespace-nowrap disabled:opacity-60"
             >
               <Printer className="h-4 w-4" aria-hidden="true" />
-              <span>Print / Save PDF</span>
+              <span>
+                {logoStatus === 'loading' || preparingPrint
+                  ? 'Logo load ho raha hai...'
+                  : 'Print / Save PDF'}
+              </span>
             </button>
             <button
               type="button"
@@ -110,12 +142,22 @@ export const PrintableBillModal: React.FC<PrintableBillModalProps> = ({
           {/* Dual-Logo Shop + RepairWala Header */}
           <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 border-b-2 border-black pb-5">
             <div className="flex items-start gap-3.5">
-              <div
-                aria-hidden="true"
-                className="h-12 w-12 rounded-xl border-2 border-neutral-900 bg-neutral-100 text-neutral-950 font-display font-black text-base tracking-tight flex items-center justify-center shrink-0 select-none"
-              >
-                {shopInitials}
-              </div>
+              <ShopLogoImage
+                logoPath={shop.logoPath}
+                shopName={shopNameDisplay}
+                variant="light"
+                imgRef={logoImgRef}
+                onStatusChange={handleLogoStatusChange}
+                imgClassName="h-12 max-w-[140px] w-auto object-contain"
+                fallback={
+                  <div
+                    aria-hidden="true"
+                    className="h-12 w-12 rounded-xl border-2 border-neutral-900 bg-neutral-100 text-neutral-950 font-display font-black text-base tracking-tight flex items-center justify-center shrink-0 select-none"
+                  >
+                    {shopInitials}
+                  </div>
+                }
+              />
               <div>
                 <h2
                   id="bill-modal-title"
@@ -138,9 +180,9 @@ export const PrintableBillModal: React.FC<PrintableBillModalProps> = ({
 
             <div className="sm:text-right space-y-1">
               <div className="inline-flex sm:justify-end items-center gap-1.5 rounded-md border border-neutral-300 bg-neutral-50 px-2 py-0.5 mb-1">
-                <LogoMark size={18} className="shrink-0" />
-                <span className="text-[11px] font-bold tracking-tight text-neutral-900">
-                  RepairWala
+                <LogoMark size={16} className="shrink-0" />
+                <span className="text-[11px] font-semibold tracking-tight text-neutral-800">
+                  Powered by RepairWala
                 </span>
               </div>
               <p className="text-[11px] font-bold uppercase tracking-wider text-neutral-600">

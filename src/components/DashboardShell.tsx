@@ -48,6 +48,8 @@ import { CreateJobView } from './CreateJobView';
 import { JobDetailView } from './JobDetailView';
 import { SettingsView } from './SettingsView';
 import { ProPricingModal } from './ProPricingModal';
+import { ShopLogoImage } from './ShopLogoImage';
+import { LogoMark } from './LogoMark';
 
 interface DashboardShellProps {
   route: AppRoute;
@@ -369,7 +371,16 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
           >
             RepairWala
           </button>
-          <p className="text-xs text-[#8f8fa0] mt-1 truncate">{displayShopName}</p>
+          <div className="mt-2 flex items-center gap-2 min-w-0">
+            <ShopLogoImage
+              logoPath={shop.logoPath}
+              shopName={displayShopName}
+              variant="dark"
+              imgClassName="h-7 max-w-[72px] w-auto object-contain"
+              containerClassName="rounded-lg p-0.5"
+            />
+            <p className="text-xs text-[#8f8fa0] truncate">{displayShopName}</p>
+          </div>
 
           <nav aria-label="Dashboard navigation" className="mt-8 space-y-1.5">
             {navItems.map((item) => {
@@ -442,9 +453,18 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
 
       {/* Mobile Compact Sticky Top Bar (52px) */}
       <header className="no-print lg:hidden sticky top-0 z-30 h-[52px] border-b border-white/[0.08] bg-[#050507]/85 backdrop-blur-xl px-4 flex items-center justify-between gap-3">
-        <span className="font-display text-base font-extrabold text-white truncate">
-          {displayShopName}
-        </span>
+        <div className="flex items-center gap-2 min-w-0">
+          <ShopLogoImage
+            logoPath={shop.logoPath}
+            shopName={displayShopName}
+            variant="dark"
+            imgClassName="h-6 max-w-[64px] w-auto object-contain"
+            containerClassName="rounded-lg p-0.5"
+          />
+          <span className="font-display text-base font-extrabold text-white truncate">
+            {displayShopName}
+          </span>
+        </div>
         <button
           type="button"
           onClick={() => handleNavClick('/dashboard/new')}
@@ -812,9 +832,25 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               <div className="flex flex-wrap items-end justify-between gap-4">
                 <div>
                   <p className="text-xs text-[#9b9ba8]">Welcome back, {shop.ownerName}</p>
-                  <h1 className="font-display text-2xl sm:text-4xl font-bold text-white mt-1">
-                    {displayShopName}
-                  </h1>
+                  <div className="mt-1 flex flex-wrap items-center gap-3">
+                    <ShopLogoImage
+                      logoPath={shop.logoPath}
+                      shopName={displayShopName}
+                      variant="dark"
+                      imgClassName="h-10 sm:h-11 max-w-[130px] w-auto object-contain"
+                    />
+                    <div>
+                      <h1 className="font-display text-2xl sm:text-4xl font-bold text-white">
+                        {displayShopName}
+                      </h1>
+                      {shop.logoPath && (
+                        <div className="mt-1 inline-flex items-center gap-1.5 text-[11px] text-[#8f8fa0]">
+                          <LogoMark size={14} className="shrink-0" />
+                          <span>Powered by RepairWala</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
                   <div className="mt-1.5 min-h-[20px]">
                     {quotaProActive ? (
                       <p className="font-mono text-xs sm:text-sm text-emerald-300">

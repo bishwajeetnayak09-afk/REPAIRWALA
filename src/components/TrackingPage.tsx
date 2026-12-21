@@ -17,6 +17,7 @@ import {
 } from '../utils/security';
 import { TiltCard } from './TiltCard';
 import { LogoMark } from './LogoMark';
+import { ShopLogoImage } from './ShopLogoImage';
 
 interface TrackingPageProps {
   onNavigate: (route: AppRoute) => void;
@@ -262,7 +263,29 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({ onNavigate }) => {
             <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/10 pb-5">
               <div>
                 <p className="font-mono text-xs text-violet-300">{result.jobCode}</p>
-                <h2 className="font-display text-2xl font-bold text-white mt-1">{result.shopName}</h2>
+                {result.shopLogoPath ? (
+                  <div className="mt-1.5 space-y-1.5">
+                    <div className="flex items-center gap-3">
+                      <ShopLogoImage
+                        logoPath={result.shopLogoPath}
+                        shopName={result.shopName}
+                        variant="dark"
+                        imgClassName="h-10 max-w-[120px] w-auto object-contain"
+                      />
+                      <h2 className="font-display text-2xl font-bold text-white">
+                        {result.shopName}
+                      </h2>
+                    </div>
+                    <div className="inline-flex items-center gap-1.5 text-[11px] text-[#9b9ba8]">
+                      <LogoMark size={16} className="shrink-0" />
+                      <span>Powered by RepairWala</span>
+                    </div>
+                  </div>
+                ) : (
+                  <h2 className="font-display text-2xl font-bold text-white mt-1">
+                    {result.shopName}
+                  </h2>
+                )}
                 {!result.customerDataDeletedAt && result.maskedPhone && (
                   <p className="font-mono text-xs text-[#9b9ba8] mt-1">
                     Mobile: {result.maskedPhone}

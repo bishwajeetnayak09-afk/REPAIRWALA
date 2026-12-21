@@ -32,6 +32,7 @@ export interface ShopProfile {
   email: string;
   phone: string;
   address: string;
+  logoPath: string | null;
   role: UserRole;
   plan: PlanTier;
   planExpiresAt: string | null;
@@ -109,6 +110,7 @@ export interface JobExpense {
 export interface PublicTrackingResult {
   jobCode: string;
   shopName: string;
+  shopLogoPath?: string | null;
   maskedPhone?: string | null;
   itemType: ItemCategory | null;
   itemModel: string;

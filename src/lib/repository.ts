@@ -27,6 +27,13 @@ import {
 import { fetchShopHasSuccessfulPayment } from './razorpayPayment';
 import { isEmailNotConfirmedError } from '../utils/passwordReset';
 import { prepareJobPhotoForUpload } from '../utils/imageCompression';
+import { prepareShopLogoForUpload } from '../utils/logoCompression';
+import {
+  buildShopLogoStoragePath,
+  extractShopLogoStoragePath,
+  normalizeStoredLogoPath,
+  SHOP_LOGOS_BUCKET,
+} from '../utils/shopLogo';
 import {
   buildJobPhotoStoragePath,
   extractJobPhotosStorageTarget,
@@ -214,6 +221,7 @@ function mapShopRow(
     email,
     phone: normalizePhone(String(row.phone ?? '')),
     address: String(row.address ?? '').trim(),
+    logoPath: normalizeStoredLogoPath(row.logo_path),
     role: normalizeRole(row.role),
     plan: normalizePlan(row.plan),
     planExpiresAt:
@@ -595,6 +603,137 @@ export async function updateShopProfile(
   const shopRow = data as Record<string, unknown>;
   const hasSuccessfulPayment = await fetchShopHasSuccessfulPayment(shopId);
   return { ok: true, shop: mapShopRow(shopRow, email, hasSuccessfulPayment) };
+}
+
+export function getShopLogoPublicUrl(logoPath: string | null | undefined): string | null {
+  const objectPath = extractShopLogoStoragePath(logoPath);
+  if (!objectPath) return null;
+  const supabase = getSupabaseClient();
+  if (!supabase) return null;
+  const { data } = supabase.storage.from(SHOP_LOGOS_BUCKET).getPublicUrl(objectPath);
+  return typeof data?.publicUrl === 'string' && data.publicUrl.trim() ? data.publicUrl.trim() : null;
+}
+
+export async function uploadOrReplaceShopLogo(
+  shop: ShopProfile,
+  file: File,
+): Promise<{ ok: true; shop: ShopProfile } | { ok: false; error: string }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
+  const prep = await prepareShopLogoForUpload(file);
+  if (!prep.ok) return prep;
+
+  const pathRes = buildShopLogoStoragePath(shop.id, prep.logo.ext);
+  if (!pathRes.ok) return pathRes;
+
+  const oldLogoPath = normalizeStoredLogoPath(shop.logoPath);
+
+  // 1. Upload new file first (upsert: false, first folder = shop.id)
+  const uploadRes = await supabase.storage
+    .from(SHOP_LOGOS_BUCKET)
+    .upload(pathRes.path, prep.logo.blob, {
+      contentType: prep.logo.contentType,
+      upsert: false,
+      cacheControl: '31536000',
+    });
+
+  if (uploadRes.error) {
+    return {
+      ok: false,
+      error: uploadRes.error.message || 'Shop logo upload nahi ho paya. Dobara try karein.',
+    };
+  }
+
+  // 2. Update shops.logo_path
+  const updateRes = await supabase
+    .from('shops')
+    .update({ logo_path: pathRes.path })
+    .eq('id', shop.id)
+    .eq('owner_id', shop.ownerId)
+    .select('*')
+    .single();
+
+  if (updateRes.error || !updateRes.data) {
+    // Clean up newly uploaded orphan file
+    const { error: cleanupErr } = await supabase.storage
+      .from(SHOP_LOGOS_BUCKET)
+      .remove([pathRes.path]);
+    if (cleanupErr) {
+      console.warn('[RepairWala] Orphan shop logo cleanup failed:', cleanupErr.message);
+    }
+    return {
+      ok: false,
+      error:
+        updateRes.error?.message ||
+        'Logo upload hua lekin shop profile me save nahi ho paya. Dobara try karein.',
+    };
+  }
+
+  // 3. Delete old storage object if any (non-blocking cleanup)
+  const oldObjectPath = extractShopLogoStoragePath(oldLogoPath);
+  if (oldObjectPath && oldObjectPath !== pathRes.path) {
+    const { error: oldDelErr } = await supabase.storage
+      .from(SHOP_LOGOS_BUCKET)
+      .remove([oldObjectPath]);
+    if (oldDelErr && !/not found|no such/i.test(oldDelErr.message || '')) {
+      console.warn('[RepairWala] Old shop logo storage cleanup failed:', oldDelErr.message);
+    }
+  }
+
+  return {
+    ok: true,
+    shop: mapShopRow(
+      updateRes.data as Record<string, unknown>,
+      shop.email,
+      shop.hasSuccessfulPayment,
+    ),
+  };
+}
+
+export async function removeShopLogo(
+  shop: ShopProfile,
+): Promise<{ ok: true; shop: ShopProfile } | { ok: false; error: string }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
+  const oldLogoPath = normalizeStoredLogoPath(shop.logoPath);
+
+  // 1. Clear shops.logo_path first
+  const updateRes = await supabase
+    .from('shops')
+    .update({ logo_path: null })
+    .eq('id', shop.id)
+    .eq('owner_id', shop.ownerId)
+    .select('*')
+    .single();
+
+  if (updateRes.error || !updateRes.data) {
+    return {
+      ok: false,
+      error: updateRes.error?.message || 'Shop logo remove nahi ho paya. Dobara try karein.',
+    };
+  }
+
+  // 2. Delete storage object (non-blocking cleanup)
+  const oldObjectPath = extractShopLogoStoragePath(oldLogoPath);
+  if (oldObjectPath) {
+    const { error: delErr } = await supabase.storage
+      .from(SHOP_LOGOS_BUCKET)
+      .remove([oldObjectPath]);
+    if (delErr && !/not found|no such/i.test(delErr.message || '')) {
+      console.warn('[RepairWala] Shop logo storage cleanup failed:', delErr.message);
+    }
+  }
+
+  return {
+    ok: true,
+    shop: mapShopRow(
+      updateRes.data as Record<string, unknown>,
+      shop.email,
+      shop.hasSuccessfulPayment,
+    ),
+  };
 }
 
 export async function listShopJobs(
@@ -1607,11 +1746,14 @@ export async function trackJobPublic(
       ? maskPhoneNumber(phone)
       : null;
 
+  const shopLogoPath = normalizeStoredLogoPath(row.logo_path ?? row.shop_logo_path);
+
   return {
     ok: true,
     result: {
       jobCode: String(row.job_no ?? row.job_code ?? jobCode),
       shopName: String(row.shop_name ?? '').trim() || 'Repair Shop',
+      shopLogoPath,
       maskedPhone,
       itemType: null,
       itemModel: '',
