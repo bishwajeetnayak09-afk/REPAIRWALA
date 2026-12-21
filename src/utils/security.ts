@@ -1039,3 +1039,74 @@ export function evaluateProOfferPricing(hasSuccessfulPayment: boolean): {
   };
 }
 
+export const JOB_EXPENSE_LABEL_MIN = 1;
+export const JOB_EXPENSE_LABEL_MAX = 100;
+export const JOB_EXPENSE_AMOUNT_MAX = 1_000_000;
+
+/** Validates job expense input before calling Supabase: label 1-100 chars trimmed, amount > 0 and <= 1,000,000. */
+export function validateJobExpenseInput(
+  rawLabel: unknown,
+  rawAmount: unknown,
+): { ok: true; label: string; amount: number } | { ok: false; error: string } {
+  const label = typeof rawLabel === 'string' ? rawLabel.trim() : '';
+  if (label.length < JOB_EXPENSE_LABEL_MIN) {
+    return { ok: false, error: 'Kharcha ka naam (label) likhna zaroori hai.' };
+  }
+  if (label.length > JOB_EXPENSE_LABEL_MAX) {
+    return {
+      ok: false,
+      error: `Kharcha ka naam ${JOB_EXPENSE_LABEL_MAX} characters se zyada nahi ho sakta.`,
+    };
+  }
+
+  const amountStr = typeof rawAmount === 'number' ? String(rawAmount) : String(rawAmount ?? '').trim();
+  if (!amountStr) {
+    return { ok: false, error: 'Kharcha amount likhna zaroori hai.' };
+  }
+  const num = Number(amountStr);
+  if (!Number.isFinite(num) || num <= 0) {
+    return { ok: false, error: 'Amount ₹0 se zyada hona chahiye.' };
+  }
+  if (num > JOB_EXPENSE_AMOUNT_MAX) {
+    return { ok: false, error: 'Amount ₹10,00,000 se zyada nahi ho sakta.' };
+  }
+
+  return { ok: true, label, amount: roundMoney(num) };
+}
+
+/**
+ * Computes job profit from finalAmount (or estimate fallback) minus summed expense amounts.
+ * Null/undefined expense amounts count as 0. Profit can be negative (never clamped).
+ */
+export function calculateJobProfit(
+  finalAmount: number | null | undefined,
+  estimate: number | null | undefined,
+  expenses: readonly { amount?: number | null }[],
+): { base: number; totalExpense: number; profit: number; isEstimate: boolean } {
+  let totalExpense = 0;
+  for (const exp of expenses) {
+    const raw = exp?.amount;
+    const val = raw === null || raw === undefined ? 0 : Number(raw);
+    if (Number.isFinite(val)) {
+      totalExpense = roundMoney(totalExpense + val);
+    }
+  }
+
+  const hasFinal =
+    finalAmount !== null &&
+    finalAmount !== undefined &&
+    Number.isFinite(Number(finalAmount)) &&
+    Number(finalAmount) > 0;
+
+  const base = hasFinal
+    ? roundMoney(Number(finalAmount))
+    : estimate !== null && estimate !== undefined && Number.isFinite(Number(estimate))
+    ? roundMoney(Number(estimate))
+    : 0;
+
+  const isEstimate = !hasFinal;
+  const profit = roundMoney(base - totalExpense);
+
+  return { base, totalExpense, profit, isEstimate };
+}
+

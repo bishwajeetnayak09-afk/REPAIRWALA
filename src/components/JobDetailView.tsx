@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   History,
+  IndianRupee,
   Lock,
   MessageCircle,
   Printer,
@@ -12,12 +13,24 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { JobCard, JobHistoryEntry, JobStatus, ShopProfile } from '../types/domain';
+import type {
+  JobCard,
+  JobExpense,
+  JobHistoryEntry,
+  JobStatus,
+  ShopProfile,
+} from '../types/domain';
 import { JOB_STATUS_ORDER } from '../types/domain';
-import { listJobHistory } from '../lib/repository';
+import {
+  addJobExpense,
+  deleteJobExpense,
+  listJobExpenses,
+  listJobHistory,
+} from '../lib/repository';
 import {
   buildWhatsAppUrl,
   calculateJobBilling,
+  calculateJobProfit,
   CANCEL_REASON_MAX_LENGTH,
   canCancelJobStatus,
   canDeleteCustomerData,
@@ -30,6 +43,7 @@ import {
   validateAdvanceWithinTotal,
   validateCancelReason,
   validateDeliveredPaymentAddition,
+  validateJobExpenseInput,
 } from '../utils/security';
 import { PrintableBillModal } from './PrintableBillModal';
 
@@ -95,6 +109,15 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
   const [historyEntries, setHistoryEntries] = useState<JobHistoryEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const [expenses, setExpenses] = useState<JobExpense[]>([]);
+  const [expensesLoading, setExpensesLoading] = useState(false);
+  const [expensesError, setExpensesError] = useState<string | null>(null);
+  const [expenseLabel, setExpenseLabel] = useState('');
+  const [expenseAmount, setExpenseAmount] = useState('');
+  const [expenseFormError, setExpenseFormError] = useState<string | null>(null);
+  const [addingExpense, setAddingExpense] = useState(false);
+  const [confirmDeleteExpenseId, setConfirmDeleteExpenseId] = useState<string | null>(null);
+  const [deletingExpenseId, setDeletingExpenseId] = useState<string | null>(null);
 
   // Keep form synced whenever user opens a different job card or job status/fields update
   useEffect(() => {
@@ -162,6 +185,32 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
     };
   }, [job.id, shop.id, job.updatedAt]);
 
+  useEffect(() => {
+    let active = true;
+    setExpensesLoading(true);
+    setExpensesError(null);
+    setExpenseLabel('');
+    setExpenseAmount('');
+    setExpenseFormError(null);
+    setConfirmDeleteExpenseId(null);
+    setDeletingExpenseId(null);
+
+    listJobExpenses(job.id, shop.id).then((res) => {
+      if (!active) return;
+      setExpensesLoading(false);
+      if (res.ok) {
+        setExpenses(res.data);
+      } else {
+        setExpenses([]);
+        setExpensesError(res.error);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [job.id, shop.id]);
+
   const formatHistoryLabel = (entry: JobHistoryEntry): string => {
     switch (entry.event_type) {
       case 'created':
@@ -189,6 +238,8 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
   const isCancelledLocked = job.status === 'Cancelled';
   const isAnonymized = isJobAnonymized(job);
   const isReadOnlyLocked = isDeliveredLocked || isCancelledLocked || isAnonymized;
+  const canEditExpenses = !isCancelledLocked && !isAnonymized;
+  const profitSummary = calculateJobProfit(job.finalCost, job.estimatedCost, expenses);
   const canCancel = canCancelJobStatus(job.status) && !isAnonymized;
   const deliveredAtLabel = formatIstDateTime(job.delivered_at);
   const cancelledAtLabel = formatIstDateTime(job.cancelled_at);
@@ -389,6 +440,51 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
     } else {
       setCancelError(res.error);
     }
+  };
+
+  const refreshExpensesFromServer = async () => {
+    const res = await listJobExpenses(job.id, shop.id);
+    if (res.ok) {
+      setExpenses(res.data);
+      setExpensesError(null);
+    } else {
+      setExpensesError(res.error);
+    }
+  };
+
+  const handleAddExpense = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canEditExpenses) return;
+    setExpenseFormError(null);
+    const check = validateJobExpenseInput(expenseLabel, expenseAmount);
+    if (!check.ok) {
+      setExpenseFormError(check.error);
+      return;
+    }
+    setAddingExpense(true);
+    const res = await addJobExpense(job.id, shop.id, check.label, check.amount);
+    setAddingExpense(false);
+    if (!res.ok) {
+      setExpenseFormError(res.error);
+      return;
+    }
+    setExpenseLabel('');
+    setExpenseAmount('');
+    await refreshExpensesFromServer();
+  };
+
+  const handleConfirmDeleteExpense = async (expenseId: string) => {
+    if (!canEditExpenses) return;
+    setExpenseFormError(null);
+    setDeletingExpenseId(expenseId);
+    const res = await deleteJobExpense(expenseId, shop.id);
+    setDeletingExpenseId(null);
+    if (!res.ok) {
+      setExpenseFormError(res.error);
+      return;
+    }
+    setConfirmDeleteExpenseId(null);
+    await refreshExpensesFromServer();
   };
 
   const effectiveShopName = shop.shopName?.trim() || 'Apni Dukaan Ka Naam';
@@ -966,6 +1062,165 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* Kharcha aur Profit (Owner-Only — never shown on customer tracking or printed bill) */}
+      <section aria-labelledby="job-profit-heading" className="no-print rw-glass rounded-3xl p-6 space-y-4">
+        <div className="flex items-center gap-2">
+          <IndianRupee className="h-4 w-4 text-violet-300 shrink-0" aria-hidden="true" />
+          <h3 id="job-profit-heading" className="text-sm font-semibold text-white">
+            Kharcha aur Profit
+          </h3>
+        </div>
+
+        {/* Summary Lines */}
+        <div className="rounded-2xl border border-white/10 bg-black/35 p-4 space-y-2 text-sm">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[#9b9ba8]">
+              {profitSummary.isEstimate ? 'Andazi Amount' : 'Final Amount'}
+            </span>
+            <span className="font-mono text-white tabular-nums">
+              {formatINR(profitSummary.base)}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[#9b9ba8]">Total Kharcha</span>
+            <span className="font-mono text-[#d4d4dc] tabular-nums">
+              {formatINR(profitSummary.totalExpense)}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-3 border-t border-white/10 pt-2">
+            <span className="font-medium text-white">Profit</span>
+            <span
+              className={`font-mono text-lg font-bold tabular-nums ${
+                profitSummary.profit >= 0 ? 'text-emerald-300' : 'text-rose-300'
+              }`}
+            >
+              {formatINR(profitSummary.profit)}
+            </span>
+          </div>
+        </div>
+
+        {/* Expense List */}
+        {expensesLoading ? (
+          <p className="text-xs text-[#9b9ba8]">Kharcha load ho raha hai...</p>
+        ) : expensesError ? (
+          <p role="alert" className="text-xs text-rose-300">
+            {expensesError}
+          </p>
+        ) : expenses.length === 0 ? (
+          <p className="text-xs text-[#9b9ba8]">Abhi koi kharcha add nahi hua hai.</p>
+        ) : (
+          <ul className="divide-y divide-white/[0.07] rounded-2xl border border-white/10 bg-black/25 overflow-hidden">
+            {expenses.map((exp) => (
+              <li
+                key={exp.id}
+                className="px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+              >
+                <span className="text-sm text-[#e4e4ec] break-words min-w-0 flex-1">
+                  {exp.label}
+                </span>
+                <div className="flex items-center gap-3 shrink-0">
+                  <span className="font-mono text-sm font-medium text-white tabular-nums">
+                    {formatINR(exp.amount)}
+                  </span>
+                  {canEditExpenses &&
+                    (confirmDeleteExpenseId === exp.id ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={deletingExpenseId === exp.id}
+                          onClick={() => handleConfirmDeleteExpense(exp.id)}
+                          className="min-h-[34px] rounded-xl bg-rose-600 hover:bg-rose-500 px-2.5 text-[11px] font-semibold text-white transition cursor-pointer disabled:opacity-50"
+                        >
+                          {deletingExpenseId === exp.id ? 'Deleting...' : 'Confirm'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingExpenseId === exp.id}
+                          onClick={() => setConfirmDeleteExpenseId(null)}
+                          className="min-h-[34px] rounded-xl border border-white/15 px-2.5 text-[11px] text-[#b4b4c0] hover:text-white cursor-pointer disabled:opacity-50"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label={`Delete expense ${exp.label}`}
+                        onClick={() => {
+                          setExpenseFormError(null);
+                          setConfirmDeleteExpenseId(exp.id);
+                        }}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-white/10 bg-white/[0.03] hover:bg-rose-950/40 hover:border-rose-500/35 text-[#9b9ba8] hover:text-rose-200 transition cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    ))}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {/* Add Expense Form (hidden for Cancelled and anonymised jobs; visible for Delivered) */}
+        {canEditExpenses && (
+          <form onSubmit={handleAddExpense} noValidate className="space-y-3 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+              <div className="sm:col-span-6">
+                <label htmlFor="expense-label-input" className="sr-only">
+                  Kharcha label
+                </label>
+                <input
+                  id="expense-label-input"
+                  type="text"
+                  disabled={addingExpense}
+                  value={expenseLabel}
+                  onChange={(e) => {
+                    setExpenseLabel(e.target.value);
+                    if (expenseFormError) setExpenseFormError(null);
+                  }}
+                  placeholder="Kharcha ka naam (jaise: Screen, Coil, Bearing)"
+                  className="w-full min-h-[44px] rounded-2xl border border-white/15 bg-black/50 px-4 text-sm text-white placeholder:text-[#6e6e7d] focus:border-violet-400 focus:outline-none disabled:opacity-60"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <label htmlFor="expense-amount-input" className="sr-only">
+                  Kharcha amount (₹)
+                </label>
+                <input
+                  id="expense-amount-input"
+                  type="number"
+                  step="any"
+                  disabled={addingExpense}
+                  value={expenseAmount}
+                  onChange={(e) => {
+                    setExpenseAmount(e.target.value);
+                    if (expenseFormError) setExpenseFormError(null);
+                  }}
+                  placeholder="Amount (₹)"
+                  className="w-full min-h-[44px] rounded-2xl border border-white/15 bg-black/50 px-4 font-mono text-sm text-white placeholder:text-[#6e6e7d] focus:border-violet-400 focus:outline-none tabular-nums disabled:opacity-60"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <button
+                  type="submit"
+                  disabled={addingExpense}
+                  className="w-full min-h-[44px] rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 px-4 text-xs sm:text-sm font-semibold text-white transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                >
+                  {addingExpense ? 'Adding...' : 'Kharcha Add Karo'}
+                </button>
+              </div>
+            </div>
+
+            {expenseFormError && (
+              <p role="alert" className="flex items-center gap-2 text-xs text-rose-300">
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{expenseFormError}</span>
+              </p>
+            )}
+          </form>
+        )}
+      </section>
 
       {/* Job History Timeline (Owner Read-Only — shown for Delivered, Cancelled, and anonymised jobs too) */}
       <section aria-labelledby="job-history-heading" className="no-print rw-glass rounded-3xl p-6 space-y-4">

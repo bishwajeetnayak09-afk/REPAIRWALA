@@ -97,6 +97,16 @@ export interface JobHistoryEntry {
   created_at: string;
 }
 
+export interface JobExpense {
+  id: string;
+  job_id: string;
+  shop_id: string;
+  label: string;
+  amount: number;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface PublicTrackingResult {
   jobCode: string;
   shopName: string;

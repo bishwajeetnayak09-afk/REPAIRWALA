@@ -4,6 +4,7 @@ import {
   anonymizeJobRecord,
   buildWhatsAppUrl,
   calculateJobBilling,
+  calculateJobProfit,
   canCancelJobStatus,
   canDeleteCustomerData,
   canMutateJobUpdate,
@@ -41,6 +42,7 @@ import {
   validateCancelReason,
   validateCreateJobInput,
   validateDeliveredPaymentAddition,
+  validateJobExpenseInput,
   validateUploadMetadata,
   verifyImageMagicBytes,
 } from './security';
@@ -785,4 +787,74 @@ test('Phase 3 Step 3 excludes Cancelled jobs from totalBakiPaisa and filterKhata
   const khata = filterKhataJobs([activeJob, cancelledJob]);
   assert.equal(khata.length, 1);
   assert.equal(khata[0].job.id, 'j-active');
+});
+
+test('Phase 3 Profit calculateJobProfit and validateJobExpenseInput cover final, estimate fallback, negative profit, empty, and validation', () => {
+  // Final amount case
+  const finalCase = calculateJobProfit(1500, 1000, [{ amount: 400 }, { amount: 250 }]);
+  assert.deepEqual(finalCase, {
+    base: 1500,
+    totalExpense: 650,
+    profit: 850,
+    isEstimate: false,
+  });
+
+  // Estimate fallback (null and 0)
+  const estNullCase = calculateJobProfit(null, 1200, [{ amount: 300 }]);
+  assert.deepEqual(estNullCase, {
+    base: 1200,
+    totalExpense: 300,
+    profit: 900,
+    isEstimate: true,
+  });
+  const estZeroFinalCase = calculateJobProfit(0, 800, [{ amount: 200 }]);
+  assert.deepEqual(estZeroFinalCase, {
+    base: 800,
+    totalExpense: 200,
+    profit: 600,
+    isEstimate: true,
+  });
+
+  // Negative profit (not clamped)
+  const lossCase = calculateJobProfit(500, 500, [{ amount: 350 }, { amount: 400 }]);
+  assert.deepEqual(lossCase, {
+    base: 500,
+    totalExpense: 750,
+    profit: -250,
+    isEstimate: false,
+  });
+
+  // Empty expenses + null/undefined amounts count as 0
+  const emptyCase = calculateJobProfit(1000, 1000, []);
+  assert.deepEqual(emptyCase, {
+    base: 1000,
+    totalExpense: 0,
+    profit: 1000,
+    isEstimate: false,
+  });
+  const nullExpenseAmounts = calculateJobProfit(900, 900, [
+    { amount: null },
+    { amount: undefined },
+    { amount: 150 },
+  ]);
+  assert.deepEqual(nullExpenseAmounts, {
+    base: 900,
+    totalExpense: 150,
+    profit: 750,
+    isEstimate: false,
+  });
+
+  // Validation before Supabase insert
+  assert.equal(validateJobExpenseInput('', 100).ok, false);
+  assert.equal(validateJobExpenseInput('   ', 100).ok, false);
+  assert.equal(validateJobExpenseInput('a'.repeat(101), 100).ok, false);
+  assert.equal(validateJobExpenseInput('Screen', 0).ok, false);
+  assert.equal(validateJobExpenseInput('Screen', -50).ok, false);
+  assert.equal(validateJobExpenseInput('Screen', 1_000_001).ok, false);
+  const validExp = validateJobExpenseInput('  Bearing  ', '250.5');
+  assert.equal(validExp.ok, true);
+  if (validExp.ok) {
+    assert.equal(validExp.label, 'Bearing');
+    assert.equal(validExp.amount, 250.5);
+  }
 });

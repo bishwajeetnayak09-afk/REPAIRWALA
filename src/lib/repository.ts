@@ -3,6 +3,7 @@ import type {
   CreateJobInput,
   ItemCategory,
   JobCard,
+  JobExpense,
   JobHistoryEntry,
   JobStatus,
   PaymentIntentRecord,
@@ -51,6 +52,7 @@ import {
   validateCancelReason,
   validateCreateJobInput,
   validateDeliveredPaymentAddition,
+  validateJobExpenseInput,
   validateMoneyAmount,
 } from '../utils/security';
 
@@ -1461,4 +1463,111 @@ export async function listJobHistory(
     ok: true,
     data: (data ?? []).map((row) => mapJobHistoryRow(row as Record<string, unknown>)),
   };
+}
+
+function mapJobExpenseRow(row: Record<string, unknown>): JobExpense {
+  const num = Number(row.amount ?? 0);
+  return {
+    id: String(row.id ?? ''),
+    job_id: String(row.job_id ?? ''),
+    shop_id: String(row.shop_id ?? ''),
+    label: String(row.label ?? ''),
+    amount: Number.isFinite(num) ? roundMoney(num) : 0,
+    created_at: typeof row.created_at === 'string' ? row.created_at : '',
+    updated_at: typeof row.updated_at === 'string' ? row.updated_at : '',
+  };
+}
+
+/** Lists owner-only expenses for a job ordered by created_at ascending. */
+export async function listJobExpenses(
+  jobId: string,
+  shopId: string,
+): Promise<{ ok: true; data: JobExpense[] } | { ok: false; error: string }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
+  const { data, error } = await supabase
+    .from('job_expenses')
+    .select('id, job_id, shop_id, label, amount, created_at, updated_at')
+    .eq('job_id', jobId)
+    .eq('shop_id', shopId)
+    .order('created_at', { ascending: true });
+
+  if (error) {
+    return {
+      ok: false,
+      error: error.message || 'Kharcha list load nahi ho payi.',
+    };
+  }
+
+  return {
+    ok: true,
+    data: (data ?? []).map((row) => mapJobExpenseRow(row as Record<string, unknown>)),
+  };
+}
+
+/** Adds an owner-only job expense after validating label (1-100 trimmed) and amount (>0 and <= 1,000,000). */
+export async function addJobExpense(
+  jobId: string,
+  shopId: string,
+  label: string,
+  amount: number | string,
+): Promise<{ ok: true; data: JobExpense } | { ok: false; error: string }> {
+  const check = validateJobExpenseInput(label, amount);
+  if (!check.ok) return check;
+
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
+  const { data, error } = await supabase
+    .from('job_expenses')
+    .insert({
+      job_id: jobId,
+      shop_id: shopId,
+      label: check.label,
+      amount: check.amount,
+    })
+    .select('id, job_id, shop_id, label, amount, created_at, updated_at')
+    .single();
+
+  if (error || !data) {
+    return {
+      ok: false,
+      error: error?.message || 'Kharcha add nahi ho paya.',
+    };
+  }
+
+  return {
+    ok: true,
+    data: mapJobExpenseRow(data as Record<string, unknown>),
+  };
+}
+
+/** Deletes an owner-only job expense filtered strictly by both expense id and shop_id. */
+export async function deleteJobExpense(
+  expenseId: string,
+  shopId: string,
+): Promise<{ ok: true; data: { id: string } } | { ok: false; error: string }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: SUPABASE_ENV_MISSING_MESSAGE };
+
+  const { data, error } = await supabase
+    .from('job_expenses')
+    .delete()
+    .eq('id', expenseId)
+    .eq('shop_id', shopId)
+    .select('id')
+    .maybeSingle();
+
+  if (error) {
+    return {
+      ok: false,
+      error: error.message || 'Kharcha delete nahi ho paya.',
+    };
+  }
+  if (!data) {
+    return { ok: false, error: 'Kharcha record nahi mila.' };
+  }
+
+  return { ok: true, data: { id: String((data as Record<string, unknown>).id ?? expenseId) } };
 }
