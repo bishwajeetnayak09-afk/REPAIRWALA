@@ -30,7 +30,13 @@ interface JobDetailViewProps {
   onBack: () => void;
   onUpdate: (
     jobId: string,
-    updates: { status?: JobStatus; finalCost?: number | null; advancePaid?: number; notes?: string },
+    updates: {
+      status?: JobStatus;
+      finalCost?: number | null;
+      advancePaid?: number;
+      deliveryDate?: string | null;
+      notes?: string;
+    },
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
   onAddDeliveredPayment: (
     jobId: string,
@@ -55,6 +61,9 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
     job.finalCost !== null ? String(job.finalCost) : String(job.estimatedCost),
   );
   const [advancePaid, setAdvancePaid] = useState<string>(String(job.advancePaid));
+  const [deliveryDate, setDeliveryDate] = useState<string>(
+    /^\d{4}-\d{2}-\d{2}$/.test(job.deliveryDate) ? job.deliveryDate : '',
+  );
   const [notes, setNotes] = useState<string>(job.notes);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -71,9 +80,18 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
     setStatus(job.status);
     setFinalCost(job.finalCost !== null ? String(job.finalCost) : String(job.estimatedCost));
     setAdvancePaid(String(job.advancePaid));
+    setDeliveryDate(/^\d{4}-\d{2}-\d{2}$/.test(job.deliveryDate) ? job.deliveryDate : '');
     setNotes(job.notes);
     setConfirmDeliveredMode(null);
-  }, [job.id, job.status, job.finalCost, job.estimatedCost, job.advancePaid, job.notes]);
+  }, [
+    job.id,
+    job.status,
+    job.finalCost,
+    job.estimatedCost,
+    job.advancePaid,
+    job.deliveryDate,
+    job.notes,
+  ]);
 
   useEffect(() => {
     setFeedback(null);
@@ -128,6 +146,7 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
       status,
       finalCost: parsedFinal,
       advancePaid: parsedPaid,
+      deliveryDate: deliveryDate.trim() === '' ? null : deliveryDate.trim(),
       notes,
     });
     setSaving(false);
@@ -180,6 +199,7 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
       status: 'Delivered',
       finalCost: settledAmount,
       advancePaid: settledAmount,
+      deliveryDate: deliveryDate.trim() === '' ? null : deliveryDate.trim(),
       notes,
     });
     setSaving(false);
@@ -522,6 +542,23 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
               className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 font-mono text-sm text-white focus:border-violet-400 focus:outline-none tabular-nums disabled:opacity-60 disabled:cursor-not-allowed"
             />
           </div>
+        </div>
+
+        <div>
+          <label
+            htmlFor="detail-delivery-date"
+            className="block text-xs font-medium text-[#b4b4c0] mb-1.5"
+          >
+            Delivery Date
+          </label>
+          <input
+            id="detail-delivery-date"
+            type="date"
+            disabled={isReadOnlyLocked}
+            value={deliveryDate}
+            onChange={(e) => setDeliveryDate(e.target.value)}
+            className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 font-mono text-sm text-white focus:border-violet-400 focus:outline-none disabled:opacity-60 disabled:cursor-not-allowed"
+          />
         </div>
 
         <div>

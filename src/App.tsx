@@ -199,7 +199,13 @@ export default function App() {
 
   const handleUpdateJob = async (
     jobId: string,
-    updates: { status?: JobStatus; finalCost?: number | null; advancePaid?: number; notes?: string },
+    updates: {
+      status?: JobStatus;
+      finalCost?: number | null;
+      advancePaid?: number;
+      deliveryDate?: string | null;
+      notes?: string;
+    },
   ): Promise<{ ok: true } | { ok: false; error: string }> => {
     if (!shop) return { ok: false, error: 'Login session expire ho gaya hai.' };
     const res = await updateJobDetails(shop.id, jobId, updates);

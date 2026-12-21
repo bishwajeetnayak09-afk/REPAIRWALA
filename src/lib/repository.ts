@@ -703,7 +703,7 @@ export async function updateJobDetails(
     finalCost?: number | null;
     advancePaid?: number;
     notes?: string;
-    deliveryDate?: string;
+    deliveryDate?: string | null;
   },
 ): Promise<{ ok: true; job: JobCard } | { ok: false; error: string }> {
   const supabase = getSupabaseClient();
@@ -779,8 +779,12 @@ export async function updateJobDetails(
   if (updates.notes !== undefined) {
     payload.notes = sanitizeText(updates.notes, 400);
   }
-  if (updates.deliveryDate !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(updates.deliveryDate)) {
-    payload.delivery_date = updates.deliveryDate;
+  if (updates.deliveryDate !== undefined) {
+    if (updates.deliveryDate === null || updates.deliveryDate.trim() === '') {
+      payload.delivery_date = null;
+    } else if (/^\d{4}-\d{2}-\d{2}$/.test(updates.deliveryDate.trim())) {
+      payload.delivery_date = updates.deliveryDate.trim();
+    }
   }
 
   let updateRes = await supabase
@@ -824,7 +828,12 @@ export async function updateJobDetails(
     job: {
       ...mapped,
       notes: updates.notes !== undefined ? sanitizeText(updates.notes, 400) : mapped.notes,
-      deliveryDate: updates.deliveryDate ?? mapped.deliveryDate,
+      deliveryDate:
+        updates.deliveryDate === undefined
+          ? mapped.deliveryDate
+          : updates.deliveryDate === null || updates.deliveryDate.trim() === ''
+          ? ''
+          : mapped.deliveryDate || updates.deliveryDate.trim(),
     },
   };
 }

@@ -48,7 +48,13 @@ interface DashboardShellProps {
   onCreateJob: (input: CreateJobInput) => Promise<{ ok: true } | { ok: false; error: string }>;
   onUpdateJob: (
     jobId: string,
-    updates: { status?: JobStatus; finalCost?: number | null; advancePaid?: number; notes?: string },
+    updates: {
+      status?: JobStatus;
+      finalCost?: number | null;
+      advancePaid?: number;
+      deliveryDate?: string | null;
+      notes?: string;
+    },
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
   onAddDeliveredPayment: (
     jobId: string,
