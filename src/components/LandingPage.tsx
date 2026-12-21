@@ -26,6 +26,7 @@ import { PWAInstallButton } from './PWAControls';
 import { ProPricingModal } from './ProPricingModal';
 import { Hero3DShowcase } from './Hero3DShowcase';
 import { WelcomeCodeSection } from './WelcomeCodeSection';
+import { LogoMark } from './LogoMark';
 
 const HERO_MOTOR_IMG = '/src/assets/images/hero_electric_motor_1797757616926.jpg';
 const MACRO_MOTOR_IMG = '/src/assets/images/feature_workshop_motor_1797757617133.jpg';
@@ -117,9 +118,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('/')}
-            className="font-display text-lg font-extrabold tracking-tight text-white whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-2 font-display text-lg font-extrabold tracking-tight text-white whitespace-nowrap shrink-0 cursor-pointer"
           >
-            RepairWala
+            <LogoMark size={32} className="h-7 w-7 sm:h-8 sm:w-8 shrink-0" />
+            <span>RepairWala</span>
           </button>
 
           <nav
@@ -678,7 +680,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       <footer className="relative z-10 border-t border-white/[0.08] bg-[#040406]">
         <div className="mx-auto max-w-7xl px-5 sm:px-8 py-14 grid grid-cols-1 md:grid-cols-12 gap-10">
           <div className="md:col-span-5 space-y-4">
-            <span className="font-display text-xl font-extrabold text-white">RepairWala</span>
+            <div className="inline-flex items-center gap-2">
+              <LogoMark size={32} className="shrink-0" />
+              <span className="font-display text-xl font-extrabold text-white">RepairWala</span>
+            </div>
             <p className="text-sm text-[#9b9ba8] max-w-sm leading-relaxed">
               Local Indian repair shops ke liye banaya gaya luxury dark job-card, WhatsApp update,
               aur baki paisa khata platform.

@@ -16,6 +16,7 @@ import {
   validateReviewInput,
 } from '../utils/security';
 import { TiltCard } from './TiltCard';
+import { LogoMark } from './LogoMark';
 
 interface TrackingPageProps {
   onNavigate: (route: AppRoute) => void;
@@ -154,7 +155,8 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({ onNavigate }) => {
           onClick={() => onNavigate('/')}
           className="inline-flex items-center gap-2 text-sm text-[#a1a1b0] hover:text-white transition mb-8 min-h-[40px] cursor-pointer"
         >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <LogoMark size={24} className="shrink-0" />
           <span>RepairWala Home</span>
         </button>
 

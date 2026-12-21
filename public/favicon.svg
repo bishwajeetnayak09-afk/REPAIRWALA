@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>RepairWala</title>
+  <defs>
+    <linearGradient id="rw-fav-grad" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8B5CF6"/>
+      <stop offset="50%" stop-color="#7C3AED"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+    <mask id="rw-fav-mask">
+      <rect width="64" height="64" fill="#FFFFFF"/>
+      <path d="M26 21.5H33.6C37.2 21.5 39.2 22.8 39.2 25.1C39.2 27.4 37.2 28.8 33.6 28.8H26V21.5Z" fill="#000000"/>
+      <path d="M35.4 33.2L31.4 42.2H36.6L33.2 51.8L41.8 40.2H36.2L39.6 33.2H35.4Z" fill="#000000"/>
+    </mask>
+  </defs>
+  <rect width="64" height="64" rx="18" fill="url(#rw-fav-grad)"/>
+  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="17.25" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1.5"/>
+  <path d="M17 13H34.5C43 13 48.2 17.7 48.2 24.9C48.2 30.2 44.8 34.1 39.6 35.6L48.6 51H38.4L30.8 36.8H26V51H17V13Z" fill="#FFFFFF" mask="url(#rw-fav-mask)"/>
+</svg>

@@ -32,6 +32,7 @@ import {
   validateResetEmail,
 } from '../utils/passwordReset';
 import { TiltCard } from './TiltCard';
+import { LogoMark } from './LogoMark';
 
 interface AuthPageProps {
   mode: 'login' | 'signup' | 'forgot';
@@ -449,12 +450,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         {/* Brand mark + wordmark + Hinglish tagline */}
         <div className="flex flex-col items-center text-center mb-6">
           <div className="flex items-center gap-3">
-            <span
-              aria-hidden="true"
-              className="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500 via-violet-600 to-blue-600 font-display text-2xl font-black text-white shadow-[0_10px_30px_-8px_rgba(124,58,237,0.75)] ring-1 ring-white/20"
-            >
-              R
-            </span>
+            <LogoMark
+              size={40}
+              className="shrink-0 shadow-[0_10px_30px_-8px_rgba(124,58,237,0.75)] rounded-[11px]"
+            />
             <span className="font-display text-2xl sm:text-[26px] font-extrabold tracking-tight text-white">
               RepairWala
             </span>
