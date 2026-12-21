@@ -92,6 +92,49 @@ body {
   }
 }
 
+/* Layered dark auth grid texture (CSS only, zero external assets) */
+.rw-auth-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.032) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.032) 1px, transparent 1px);
+  background-size: 40px 40px;
+  mask-image: radial-gradient(ellipse 80% 70% at 50% 42%, #000 35%, transparent 82%);
+  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 42%, #000 35%, transparent 82%);
+}
+
+@keyframes rwOrbDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -16px, 0) scale(1.04);
+  }
+}
+
+.rw-auth-orb {
+  animation: rwOrbDrift 12s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rw-auth-orb {
+    animation: none;
+  }
+}
+
+/* Crisp dark glass surface inside the 1px gradient auth border frame */
+.rw-auth-card {
+  background: linear-gradient(160deg, rgba(16, 16, 26, 0.93) 0%, rgba(9, 9, 15, 0.95) 100%);
+  border: 0;
+  border-radius: 23px;
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+}
+
+.rw-auth-card:hover {
+  border-color: transparent;
+  box-shadow: none;
+}
+
 /* Safe area padding helper for mobile bottom nav */
 .pb-safe {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));

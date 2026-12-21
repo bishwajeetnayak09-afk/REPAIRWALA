@@ -12,7 +12,6 @@ import {
 import type { AppRoute, AuthUser } from '../types/domain';
 import {
   getRateLimitStatus,
-  getStorageModeLabel,
   loginWithEmail,
   signupWithEmail,
 } from '../lib/repository';
@@ -424,35 +423,64 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       : 'Email aur password se signup karein. Verify karte hi shop setup khul jayega.';
 
   return (
-    <div className="relative min-h-screen bg-[#050507] text-[#F5F5F7] flex flex-col justify-center px-5 sm:px-8 py-10 overflow-hidden">
+    <div className="relative min-h-screen bg-[#050507] text-[#F5F5F7] flex flex-col justify-center px-4 sm:px-6 py-8 sm:py-12 overflow-x-hidden">
+      {/* Layered dark ambient backdrop: subtle grid, grain, violet + deep blue orbs */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 rw-auth-grid" />
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 rw-grain opacity-[0.14]" />
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 h-[32rem] w-[42rem] rounded-full bg-violet-700/20 blur-[140px]"
+        className="pointer-events-none fixed -top-24 left-1/2 -translate-x-1/2 h-[26rem] w-[30rem] sm:h-[34rem] sm:w-[44rem] rounded-full bg-violet-600/22 blur-[125px] rw-auth-orb"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed -bottom-28 right-0 sm:right-[10%] h-[22rem] w-[24rem] sm:h-[30rem] sm:w-[36rem] rounded-full bg-blue-700/20 blur-[130px] rw-auth-orb"
       />
 
-      <div className="relative z-10 mx-auto w-full max-w-md">
+      <div className="relative z-10 mx-auto w-full max-w-md min-w-0">
         <button
           type="button"
           onClick={() => onNavigate('/')}
-          className="inline-flex items-center gap-2 text-sm text-[#a1a1b0] hover:text-white transition mb-6 min-h-[40px] cursor-pointer"
+          className="inline-flex items-center gap-2 text-sm font-medium text-[#b4b4c4] hover:text-white transition mb-6 min-h-[44px] pr-3 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 cursor-pointer"
         >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>Back to Home</span>
         </button>
 
-        <TiltCard maxTilt={2.5} className="p-7 sm:p-9">
-          <div className="mb-7">
-            <span className="font-display text-lg font-extrabold text-white">RepairWala</span>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold text-white mt-3">
-              {heading}
-            </h1>
-            <p className="text-sm text-[#9b9ba8] mt-1.5">{subtitle}</p>
+        {/* Brand mark + wordmark + Hinglish tagline */}
+        <div className="flex flex-col items-center text-center mb-6">
+          <div className="flex items-center gap-3">
+            <span
+              aria-hidden="true"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500 via-violet-600 to-blue-600 font-display text-2xl font-black text-white shadow-[0_10px_30px_-8px_rgba(124,58,237,0.75)] ring-1 ring-white/20"
+            >
+              R
+            </span>
+            <span className="font-display text-2xl sm:text-[26px] font-extrabold tracking-tight text-white">
+              RepairWala
+            </span>
           </div>
+          <p className="mt-2 text-xs sm:text-sm font-medium tracking-wide text-[#a8a8b8]">
+            Dukaan ka digital register
+          </p>
+        </div>
+
+        {/* Gradient border frame wrapping glass card */}
+        <div className="rounded-3xl p-[1px] bg-gradient-to-br from-violet-400/40 via-white/12 to-blue-500/35 shadow-[0_32px_90px_-28px_rgba(109,40,217,0.52),0_16px_48px_-24px_rgba(37,99,235,0.3)]">
+          <TiltCard
+            maxTilt={1.5}
+            className="rw-auth-card p-6 sm:p-8"
+          >
+            <div className="mb-6">
+              <h1 className="font-display text-2xl sm:text-[28px] font-bold tracking-tight text-white">
+                {heading}
+              </h1>
+              <p className="text-sm text-[#a8a8b8] mt-1.5 leading-relaxed">{subtitle}</p>
+            </div>
 
           {!isSupabaseConfigured ? (
             <div
               role="alert"
-              className="rounded-2xl border border-amber-400/40 bg-amber-950/35 p-4 text-sm text-amber-100 space-y-2"
+              className="rounded-2xl border border-amber-400/35 bg-amber-950/35 backdrop-blur-md p-4 text-sm text-amber-100 space-y-2"
             >
               <div className="flex items-center gap-2 font-semibold">
                 <ShieldAlert className="h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
@@ -465,7 +493,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           ) : otpFlow === 'signup' ? (
             <form onSubmit={handleVerifySignupOtp} noValidate className="space-y-4">
               <div>
-                <label htmlFor="otp-email" className="block text-xs font-medium text-[#b4b4c0] mb-1.5">
+                <label htmlFor="otp-email" className="block text-xs font-medium text-[#c8c8d4] mb-1.5">
                   Email Address
                 </label>
                 <input
@@ -473,12 +501,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   type="email"
                   readOnly
                   value={otpEmail}
-                  className="w-full min-h-[46px] rounded-2xl border border-white/10 bg-white/[0.04] px-4 text-sm text-[#d4d4dc] cursor-not-allowed focus:outline-none"
+                  className="w-full min-h-[48px] rounded-2xl border border-white/10 bg-white/[0.04] px-4 text-sm text-[#d4d4dc] cursor-not-allowed focus:outline-none"
                 />
               </div>
 
               <div>
-                <label htmlFor="signup-otp" className="block text-xs font-medium text-[#b4b4c0] mb-1.5">
+                <label htmlFor="signup-otp" className="block text-xs font-medium text-[#c8c8d4] mb-1.5">
                   6-Digit Verification Code *
                 </label>
                 <input
@@ -493,16 +521,16 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   onChange={(e) => handleOtpInputChange(e.target.value)}
                   onPaste={handleOtpPaste}
                   placeholder="123456"
-                  className="w-full min-h-[48px] rounded-2xl border border-white/15 bg-black/50 px-4 text-center font-mono text-xl tracking-[0.45em] text-white placeholder:text-[#4e4e5e] placeholder:tracking-[0.25em] focus:border-violet-400 focus:outline-none disabled:opacity-60"
+                  className="w-full min-h-[58px] rounded-2xl border border-violet-400/25 bg-[#06060b]/95 px-4 pl-[calc(1rem+0.42em)] text-center font-mono text-2xl sm:text-[28px] font-semibold tracking-[0.42em] text-white placeholder:text-[#454556] placeholder:tracking-[0.3em] transition focus:border-violet-400 focus:ring-2 focus:ring-violet-500/35 focus:outline-none disabled:opacity-50"
                 />
               </div>
 
               {notice && (
                 <div
                   role="status"
-                  className="flex items-start gap-2.5 rounded-2xl border border-emerald-500/35 bg-emerald-950/35 p-3.5 text-xs sm:text-sm text-emerald-200"
+                  className="flex items-start gap-2.5 rounded-2xl border border-emerald-400/35 bg-emerald-950/35 backdrop-blur-md p-3.5 text-xs sm:text-sm text-emerald-100 leading-relaxed"
                 >
-                  <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+                  <CheckCircle2 className="h-4 w-4 text-emerald-300 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>{notice}</span>
                 </div>
               )}
@@ -510,9 +538,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               {error && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2.5 rounded-2xl border border-rose-500/35 bg-rose-950/35 p-3.5 text-xs sm:text-sm text-rose-200"
+                  className="flex items-start gap-2.5 rounded-2xl border border-rose-400/35 bg-rose-950/35 backdrop-blur-md p-3.5 text-xs sm:text-sm text-rose-100 leading-relaxed"
                 >
-                  <ShieldAlert className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+                  <ShieldAlert className="h-4 w-4 text-rose-300 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>{error}</span>
                 </div>
               )}
@@ -520,7 +548,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 text-sm font-semibold text-white transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 via-violet-500 to-blue-600 hover:from-violet-500 hover:via-violet-400 hover:to-blue-500 active:scale-[0.99] text-sm font-semibold text-white shadow-[0_12px_32px_-10px_rgba(124,58,237,0.65)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/80 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0a0a12] cursor-pointer disabled:opacity-45 disabled:shadow-none disabled:cursor-not-allowed"
               >
                 {loading ? (
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -535,7 +563,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   type="button"
                   disabled={resending || loading || resendCooldown > 0}
                   onClick={handleResendCode}
-                  className="text-violet-300 hover:text-violet-200 font-medium underline underline-offset-4 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="inline-flex items-center min-h-[44px] px-1 text-violet-300 hover:text-violet-200 font-medium hover:underline underline-offset-4 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/60 rounded-lg cursor-pointer disabled:text-[#8f8fa2] disabled:no-underline disabled:cursor-not-allowed"
                 >
                   {resending
                     ? 'Sending...'
@@ -547,7 +575,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   type="button"
                   disabled={loading}
                   onClick={handleBackFromOtp}
-                  className="text-[#9b9ba8] hover:text-white cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center min-h-[44px] px-2 text-[#b4b4c4] hover:text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/60 rounded-lg cursor-pointer disabled:opacity-45"
                 >
                   Back
                 </button>
@@ -556,7 +584,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           ) : otpFlow === 'recovery' ? (
             <form onSubmit={handleRecoveryOtpSubmit} noValidate className="space-y-4">
               <div>
-                <label htmlFor="recovery-email" className="block text-xs font-medium text-[#b4b4c0] mb-1.5">
+                <label htmlFor="recovery-email" className="block text-xs font-medium text-[#c8c8d4] mb-1.5">
                   Email Address
                 </label>
                 <input
@@ -564,21 +592,21 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   type="email"
                   readOnly
                   value={otpEmail}
-                  className="w-full min-h-[46px] rounded-2xl border border-white/10 bg-white/[0.04] px-4 text-sm text-[#d4d4dc] cursor-not-allowed focus:outline-none"
+                  className="w-full min-h-[48px] rounded-2xl border border-white/10 bg-white/[0.04] px-4 text-sm text-[#d4d4dc] cursor-not-allowed focus:outline-none"
                 />
               </div>
 
               {recoveryVerified ? (
                 <div
                   role="status"
-                  className="flex items-center gap-2 rounded-2xl border border-emerald-500/35 bg-emerald-950/35 p-3 text-xs text-emerald-200"
+                  className="flex items-center gap-2.5 rounded-2xl border border-emerald-400/35 bg-emerald-950/35 backdrop-blur-md p-3.5 text-xs sm:text-sm text-emerald-100"
                 >
-                  <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />
+                  <CheckCircle2 className="h-4 w-4 text-emerald-300 shrink-0" aria-hidden="true" />
                   <span>Code verified. Now set your new password below.</span>
                 </div>
               ) : (
                 <div>
-                  <label htmlFor="recovery-otp" className="block text-xs font-medium text-[#b4b4c0] mb-1.5">
+                  <label htmlFor="recovery-otp" className="block text-xs font-medium text-[#c8c8d4] mb-1.5">
                     6-Digit Reset Code *
                   </label>
                   <input
@@ -593,14 +621,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     onChange={(e) => handleOtpInputChange(e.target.value)}
                     onPaste={handleOtpPaste}
                     placeholder="123456"
-                    className="w-full min-h-[48px] rounded-2xl border border-white/15 bg-black/50 px-4 text-center font-mono text-xl tracking-[0.45em] text-white placeholder:text-[#4e4e5e] placeholder:tracking-[0.25em] focus:border-violet-400 focus:outline-none disabled:opacity-60"
+                    className="w-full min-h-[58px] rounded-2xl border border-violet-400/25 bg-[#06060b]/95 px-4 pl-[calc(1rem+0.42em)] text-center font-mono text-2xl sm:text-[28px] font-semibold tracking-[0.42em] text-white placeholder:text-[#454556] placeholder:tracking-[0.3em] transition focus:border-violet-400 focus:ring-2 focus:ring-violet-500/35 focus:outline-none disabled:opacity-50"
                   />
                 </div>
               )}
 
               <div>
-                <label htmlFor="recovery-new-password" className="block text-xs font-medium text-[#b4b4c0] mb-1.5">
-                  New Password * <span className="text-[#7e7e8f]">(min 6 chars)</span>
+                <label htmlFor="recovery-new-password" className="block text-xs font-medium text-[#c8c8d4] mb-1.5">
+                  New Password * <span className="text-[#8e8ea0]">(min 6 chars)</span>
                 </label>
                 <input
                   id="recovery-new-password"
@@ -614,14 +642,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     if (error) setError(null);
                   }}
                   placeholder="••••••••"
-                  className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 text-sm text-white placeholder:text-[#6e6e7d] focus:border-violet-400 focus:outline-none disabled:opacity-60"
+                  className="w-full min-h-[48px] rounded-2xl border border-white/15 bg-[#06060b]/90 px-4 text-sm text-white placeholder:text-[#666678] transition focus:border-violet-400 focus:ring-2 focus:ring-violet-500/30 focus:outline-none disabled:opacity-50"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="recovery-confirm-password"
-                  className="block text-xs font-medium text-[#b4b4c0] mb-1.5"
+                  className="block text-xs font-medium text-[#c8c8d4] mb-1.5"
                 >
                   Confirm New Password *
                 </label>
@@ -637,16 +665,16 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     if (error) setError(null);
                   }}
                   placeholder="••••••••"
-                  className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 text-sm text-white placeholder:text-[#6e6e7d] focus:border-violet-400 focus:outline-none disabled:opacity-60"
+                  className="w-full min-h-[48px] rounded-2xl border border-white/15 bg-[#06060b]/90 px-4 text-sm text-white placeholder:text-[#666678] transition focus:border-violet-400 focus:ring-2 focus:ring-violet-500/30 focus:outline-none disabled:opacity-50"
                 />
               </div>
 
               {notice && !recoveryVerified && (
                 <div
                   role="status"
-                  className="flex items-start gap-2.5 rounded-2xl border border-emerald-500/35 bg-emerald-950/35 p-3.5 text-xs sm:text-sm text-emerald-200"
+                  className="flex items-start gap-2.5 rounded-2xl border border-emerald-400/35 bg-emerald-950/35 backdrop-blur-md p-3.5 text-xs sm:text-sm text-emerald-100 leading-relaxed"
                 >
-                  <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+                  <CheckCircle2 className="h-4 w-4 text-emerald-300 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>{notice}</span>
                 </div>
               )}
@@ -654,9 +682,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               {error && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2.5 rounded-2xl border border-rose-500/35 bg-rose-950/35 p-3.5 text-xs sm:text-sm text-rose-200"
+                  className="flex items-start gap-2.5 rounded-2xl border border-rose-400/35 bg-rose-950/35 backdrop-blur-md p-3.5 text-xs sm:text-sm text-rose-100 leading-relaxed"
                 >
-                  <ShieldAlert className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+                  <ShieldAlert className="h-4 w-4 text-rose-300 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>{error}</span>
                 </div>
               )}
@@ -664,7 +692,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 text-sm font-semibold text-white transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 via-violet-500 to-blue-600 hover:from-violet-500 hover:via-violet-400 hover:to-blue-500 active:scale-[0.99] text-sm font-semibold text-white shadow-[0_12px_32px_-10px_rgba(124,58,237,0.65)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/80 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0a0a12] cursor-pointer disabled:opacity-45 disabled:shadow-none disabled:cursor-not-allowed"
               >
                 {loading ? (
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -686,7 +714,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     type="button"
                     disabled={resending || loading || resendCooldown > 0}
                     onClick={handleResendCode}
-                    className="text-violet-300 hover:text-violet-200 font-medium underline underline-offset-4 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="inline-flex items-center min-h-[44px] px-1 text-violet-300 hover:text-violet-200 font-medium hover:underline underline-offset-4 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/60 rounded-lg cursor-pointer disabled:text-[#8f8fa2] disabled:no-underline disabled:cursor-not-allowed"
                   >
                     {resending
                       ? 'Sending...'
@@ -701,7 +729,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   type="button"
                   disabled={loading}
                   onClick={handleBackFromOtp}
-                  className="text-[#9b9ba8] hover:text-white cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center min-h-[44px] px-2 text-[#b4b4c4] hover:text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/60 rounded-lg cursor-pointer disabled:opacity-45"
                 >
                   Back
                 </button>
@@ -710,7 +738,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           ) : (
             <form onSubmit={handleSubmit} noValidate={mode === 'forgot'} className="space-y-4">
               <div>
-                <label htmlFor="auth-email" className="block text-xs font-medium text-[#b4b4c0] mb-1.5">
+                <label htmlFor="auth-email" className="block text-xs font-medium text-[#c8c8d4] mb-1.5">
                   Email Address *
                 </label>
                 <input
@@ -725,14 +753,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     if (mode === 'forgot' && error) setError(null);
                   }}
                   placeholder="owner@myshop.in"
-                  className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 text-sm text-white placeholder:text-[#6e6e7d] focus:border-violet-400 focus:outline-none disabled:opacity-60"
+                  className="w-full min-h-[48px] rounded-2xl border border-white/15 bg-[#06060b]/90 px-4 text-sm text-white placeholder:text-[#666678] transition focus:border-violet-400 focus:ring-2 focus:ring-violet-500/30 focus:outline-none disabled:opacity-50"
                 />
               </div>
 
               {mode !== 'forgot' && (
                 <div>
-                  <label htmlFor="auth-password" className="block text-xs font-medium text-[#b4b4c0] mb-1.5">
-                    Password * {mode === 'signup' && <span className="text-[#7e7e8f]">(min 8 chars)</span>}
+                  <label htmlFor="auth-password" className="block text-xs font-medium text-[#c8c8d4] mb-1.5">
+                    Password * {mode === 'signup' && <span className="text-[#8e8ea0]">(min 8 chars)</span>}
                   </label>
                   <input
                     id="auth-password"
@@ -742,14 +770,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 text-sm text-white placeholder:text-[#6e6e7d] focus:border-violet-400 focus:outline-none"
+                    className="w-full min-h-[48px] rounded-2xl border border-white/15 bg-[#06060b]/90 px-4 text-sm text-white placeholder:text-[#666678] transition focus:border-violet-400 focus:ring-2 focus:ring-violet-500/30 focus:outline-none"
                   />
                   {mode === 'login' && (
-                    <div className="mt-2 flex justify-end">
+                    <div className="mt-1 flex justify-end">
                       <button
                         type="button"
                         onClick={() => onNavigate('/forgot-password')}
-                        className="text-xs font-medium text-violet-300 hover:text-violet-200 underline underline-offset-4 cursor-pointer"
+                        className="inline-flex items-center min-h-[44px] px-1 text-xs font-medium text-violet-300 hover:text-violet-200 hover:underline underline-offset-4 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/60 rounded-lg cursor-pointer"
                       >
                         Forgot password?
                       </button>
@@ -759,19 +787,19 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               )}
 
               {mode === 'signup' && (
-                <label className="flex items-start gap-3 rounded-2xl border border-white/10 bg-white/[0.025] p-3.5 text-xs text-[#c8c8d4] leading-relaxed cursor-pointer">
+                <label className="flex items-start gap-3 rounded-2xl border border-white/12 bg-white/[0.03] p-3.5 text-xs text-[#d2d2de] leading-relaxed cursor-pointer transition hover:border-violet-400/30">
                   <input
                     type="checkbox"
                     checked={dpdpConsent}
                     onChange={(e) => setDpdpConsent(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded accent-violet-500 shrink-0"
+                    className="mt-0.5 h-5 w-5 rounded accent-violet-500 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70"
                   />
                   <span>
                     Main RepairWala{' '}
                     <button
                       type="button"
                       onClick={() => onNavigate('/privacy')}
-                      className="text-violet-300 underline underline-offset-2 cursor-pointer"
+                      className="text-violet-300 hover:text-violet-200 font-medium hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/60 rounded cursor-pointer"
                     >
                       Privacy Policy (DPDP Act)
                     </button>{' '}
@@ -783,9 +811,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               {notice && (
                 <div
                   role="status"
-                  className="flex items-start gap-2.5 rounded-2xl border border-emerald-500/35 bg-emerald-950/35 p-3.5 text-xs sm:text-sm text-emerald-200"
+                  className="flex items-start gap-2.5 rounded-2xl border border-emerald-400/35 bg-emerald-950/35 backdrop-blur-md p-3.5 text-xs sm:text-sm text-emerald-100 leading-relaxed"
                 >
-                  <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+                  <CheckCircle2 className="h-4 w-4 text-emerald-300 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>{notice}</span>
                 </div>
               )}
@@ -793,9 +821,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               {error && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2.5 rounded-2xl border border-rose-500/35 bg-rose-950/35 p-3.5 text-xs sm:text-sm text-rose-200"
+                  className="flex items-start gap-2.5 rounded-2xl border border-rose-400/35 bg-rose-950/35 backdrop-blur-md p-3.5 text-xs sm:text-sm text-rose-100 leading-relaxed"
                 >
-                  <ShieldAlert className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+                  <ShieldAlert className="h-4 w-4 text-rose-300 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>{error}</span>
                 </div>
               )}
@@ -803,7 +831,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               <button
                 type="submit"
                 disabled={loading || (mode !== 'forgot' && lockSeconds > 0)}
-                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 text-sm font-semibold text-white transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 via-violet-500 to-blue-600 hover:from-violet-500 hover:via-violet-400 hover:to-blue-500 active:scale-[0.99] text-sm font-semibold text-white shadow-[0_12px_32px_-10px_rgba(124,58,237,0.65)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/80 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0a0a12] cursor-pointer disabled:opacity-45 disabled:shadow-none disabled:cursor-not-allowed"
               >
                 {loading ? (
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -831,45 +859,42 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             </form>
           )}
 
-          <div className="mt-6 border-t border-white/10 pt-5 text-center text-sm text-[#9b9ba8]">
+          <div className="mt-6 border-t border-white/10 pt-4 text-center text-sm text-[#a8a8b8]">
             {mode === 'login' && !otpFlow ? (
-              <>
-                Naya shop hai?{' '}
+              <div className="inline-flex flex-wrap items-center justify-center gap-x-1.5">
+                <span>Naya shop hai?</span>
                 <button
                   type="button"
                   onClick={() => onNavigate('/signup')}
-                  className="text-violet-300 font-medium hover:text-violet-200 underline underline-offset-4 cursor-pointer"
+                  className="inline-flex items-center min-h-[44px] px-1 text-violet-300 font-semibold hover:text-violet-200 hover:underline underline-offset-4 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/60 rounded-lg cursor-pointer"
                 >
                   Account Banao
                 </button>
-              </>
+              </div>
             ) : mode === 'forgot' || otpFlow ? (
               <button
                 type="button"
                 disabled={loading}
                 onClick={() => onNavigate('/login')}
-                className="text-violet-300 font-medium hover:text-violet-200 underline underline-offset-4 cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center min-h-[44px] px-2 text-violet-300 font-semibold hover:text-violet-200 hover:underline underline-offset-4 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/60 rounded-lg cursor-pointer disabled:opacity-45"
               >
                 Back to login
               </button>
             ) : (
-              <>
-                Pehle se account hai?{' '}
+              <div className="inline-flex flex-wrap items-center justify-center gap-x-1.5">
+                <span>Pehle se account hai?</span>
                 <button
                   type="button"
                   onClick={() => onNavigate('/login')}
-                  className="text-violet-300 font-medium hover:text-violet-200 underline underline-offset-4 cursor-pointer"
+                  className="inline-flex items-center min-h-[44px] px-1 text-violet-300 font-semibold hover:text-violet-200 hover:underline underline-offset-4 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/60 rounded-lg cursor-pointer"
                 >
                   Login Karein
                 </button>
-              </>
+              </div>
             )}
           </div>
-
-          <p className="mt-4 text-center text-[11px] text-[#707080]">
-            Backend: {getStorageModeLabel()}
-          </p>
-        </TiltCard>
+          </TiltCard>
+        </div>
       </div>
     </div>
   );
