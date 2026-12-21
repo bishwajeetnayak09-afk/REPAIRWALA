@@ -766,6 +766,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                       job.estimatedCost,
                       job.advancePaid,
                       job.finalCost,
+                      job.status,
                     );
                     return (
                       <button
@@ -1002,6 +1003,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                         job.estimatedCost,
                         job.advancePaid,
                         job.finalCost,
+                        job.status,
                       );
                       return (
                         <button

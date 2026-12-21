@@ -180,7 +180,7 @@ export function filterKhataJobs(jobs: readonly JobCard[]) {
     .filter((job) => job.status !== 'Cancelled')
     .map((job) => ({
       job,
-      billing: calculateJobBilling(job.estimatedCost, job.advancePaid, job.finalCost),
+      billing: calculateJobBilling(job.estimatedCost, job.advancePaid, job.finalCost, job.status),
     }))
     .filter((entry) => entry.billing.balanceAmount > 0);
 }
@@ -190,26 +190,92 @@ export function roundMoney(amount: number): number {
   return Math.round(amount * 100) / 100;
 }
 
+function normalizeNullableNonNegativeMoney(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return roundMoney(num);
+}
+
+/**
+ * Single authoritative effective-balance helper used across list rows, detail, bills, Khata, WhatsApp & stats.
+ * Rule:
+ * - Cancelled jobs always have an effective balance of 0 (no money is to be collected).
+ * - All other statuses: max(0, (finalCost ?? estimatedCost ?? 0) - (advancePaid ?? 0)).
+ */
+export function getEffectiveJobBalance(params: {
+  estimatedCost?: number | null;
+  advancePaid?: number | null;
+  finalCost?: number | null;
+  status?: JobStatus | string | null;
+}): number {
+  const normalizedStatus = typeof params.status === 'string' ? params.status.trim().toLowerCase() : '';
+  if (normalizedStatus === 'cancelled') {
+    return 0;
+  }
+
+  const safeEst = normalizeNullableNonNegativeMoney(params.estimatedCost) ?? 0;
+  const safeAdv = normalizeNullableNonNegativeMoney(params.advancePaid) ?? 0;
+  const safeFinal = normalizeNullableNonNegativeMoney(params.finalCost);
+
+  const totalCost = safeFinal !== null ? safeFinal : safeEst;
+  const diff = roundMoney(totalCost - safeAdv);
+  return diff > 0 ? diff : 0;
+}
+
+/**
+ * Resolves customer-visible balance for public tracking:
+ * - Cancelled jobs always resolve to 0 (even if a legacy/stale RPC returns a balance).
+ * - Otherwise prefers finite server-computed balance, falling back to getEffectiveJobBalance.
+ */
+export function resolveTrackingBalance(params: {
+  status?: JobStatus | string | null;
+  serverBalance?: unknown;
+  estimatedCost?: unknown;
+  advancePaid?: unknown;
+  finalCost?: unknown;
+}): number {
+  const normalizedStatus = typeof params.status === 'string' ? params.status.trim().toLowerCase() : '';
+  if (normalizedStatus === 'cancelled') {
+    return 0;
+  }
+
+  if (
+    params.serverBalance !== undefined &&
+    params.serverBalance !== null &&
+    params.serverBalance !== '' &&
+    Number.isFinite(Number(params.serverBalance))
+  ) {
+    return Math.max(0, roundMoney(Number(params.serverBalance)));
+  }
+
+  return getEffectiveJobBalance({
+    estimatedCost: normalizeNullableNonNegativeMoney(params.estimatedCost) ?? 0,
+    advancePaid: normalizeNullableNonNegativeMoney(params.advancePaid) ?? 0,
+    finalCost: normalizeNullableNonNegativeMoney(params.finalCost),
+    status: params.status,
+  });
+}
+
 /**
  * Authoritative billing recalculation.
  * NEVER trust a balance sent from UI or API payload — always recompute from source fields.
+ * Preserves recorded totalCost and advancePaid for history, while returning balanceAmount = 0 when Cancelled.
  */
 export function calculateJobBilling(
   estimatedCost: number,
   advancePaid: number,
   finalCost: number | null,
+  status?: JobStatus | string | null,
 ): {
   totalCost: number;
   advancePaid: number;
   balanceAmount: number;
   overpaidAmount: number;
 } {
-  const safeEst = Number.isFinite(estimatedCost) && estimatedCost >= 0 ? roundMoney(estimatedCost) : 0;
-  const safeAdv = Number.isFinite(advancePaid) && advancePaid >= 0 ? roundMoney(advancePaid) : 0;
-  const safeFinal =
-    finalCost !== null && Number.isFinite(finalCost) && finalCost >= 0
-      ? roundMoney(finalCost)
-      : null;
+  const safeEst = normalizeNullableNonNegativeMoney(estimatedCost) ?? 0;
+  const safeAdv = normalizeNullableNonNegativeMoney(advancePaid) ?? 0;
+  const safeFinal = normalizeNullableNonNegativeMoney(finalCost);
 
   const totalCost = safeFinal !== null ? safeFinal : safeEst;
   const diff = roundMoney(totalCost - safeAdv);
@@ -217,7 +283,12 @@ export function calculateJobBilling(
   return {
     totalCost,
     advancePaid: safeAdv,
-    balanceAmount: diff > 0 ? diff : 0,
+    balanceAmount: getEffectiveJobBalance({
+      estimatedCost: safeEst,
+      advancePaid: safeAdv,
+      finalCost: safeFinal,
+      status,
+    }),
     overpaidAmount: diff < 0 ? Math.abs(diff) : 0,
   };
 }
@@ -625,7 +696,12 @@ export function validateDeliveredPaymentAddition(params: {
       ? roundMoney(params.finalCost)
       : roundMoney(Math.max(0, params.estimatedCost));
   const safeCurrentPaid = roundMoney(Math.max(0, params.currentPaid));
-  const pendingBalance = roundMoney(Math.max(0, cap - safeCurrentPaid));
+  const pendingBalance = getEffectiveJobBalance({
+    estimatedCost: params.estimatedCost,
+    advancePaid: safeCurrentPaid,
+    finalCost: params.finalCost,
+    status: params.currentStatus,
+  });
 
   if (pendingBalance <= 0) {
     return { ok: false, error: 'Is Delivered job par koi baki balance pending nahi hai.' };
@@ -642,7 +718,12 @@ export function validateDeliveredPaymentAddition(params: {
   return {
     ok: true,
     nextPaid,
-    remainingBalance: roundMoney(Math.max(0, cap - nextPaid)),
+    remainingBalance: getEffectiveJobBalance({
+      estimatedCost: params.estimatedCost,
+      advancePaid: nextPaid,
+      finalCost: params.finalCost,
+      status: params.currentStatus,
+    }),
   };
 }
 
@@ -695,7 +776,7 @@ export function buildWhatsAppUrl(job: JobCard, shopName: string, mode: 'status' 
   if (isJobAnonymized(job)) return '';
   const phone = normalizePhone(job.customerPhone);
   if (!isValidIndianPhone(phone)) return '';
-  const billing = calculateJobBilling(job.estimatedCost, job.advancePaid, job.finalCost);
+  const billing = calculateJobBilling(job.estimatedCost, job.advancePaid, job.finalCost, job.status);
   const safeShop = sanitizeText(shopName, 60) || 'RepairWala Shop';
   const safeCustomer = sanitizeText(job.customerName, 60);
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
@@ -707,7 +788,18 @@ export function buildWhatsAppUrl(job: JobCard, shopName: string, mode: 'status' 
       : `Payment Status: Full Paid (${formatINR(0)} balance)`;
 
   let message = '';
-  if (mode === 'khata') {
+  if (job.status === 'Cancelled') {
+    message = [
+      `Namaste ${safeCustomer} ji,`,
+      `${safeShop} me aapke repair job ka update:`,
+      `Job ID: ${job.jobCode}`,
+      `Item: ${job.itemType}${job.itemModel ? ` (${job.itemModel})` : ''}`,
+      `Status: Cancelled`,
+      trackUrl ? `Details Dekhein: ${trackUrl}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  } else if (mode === 'khata') {
     message = [
       `Namaste ${safeCustomer} ji,`,
       `${safeShop} se payment reminder:`,
@@ -771,10 +863,8 @@ export function computeDashboardStats(jobs: readonly JobCard[], todayIsoDate: st
     else if (job.status === 'Ready') readyCount += 1;
     else if (job.status === 'Delivered') deliveredCount += 1;
 
-    const billing = calculateJobBilling(job.estimatedCost, job.advancePaid, job.finalCost);
-    if (job.status !== 'Cancelled') {
-      totalBakiPaisa = roundMoney(totalBakiPaisa + billing.balanceAmount);
-    }
+    const billing = calculateJobBilling(job.estimatedCost, job.advancePaid, job.finalCost, job.status);
+    totalBakiPaisa = roundMoney(totalBakiPaisa + billing.balanceAmount);
     totalRevenueCollected = roundMoney(totalRevenueCollected + billing.advancePaid);
   }
 

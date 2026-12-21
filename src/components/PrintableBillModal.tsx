@@ -43,7 +43,7 @@ export const PrintableBillModal: React.FC<PrintableBillModalProps> = ({
   onClose,
 }) => {
   // Always recalculate billing from source fields (never hardcode or trust stored balance)
-  const billing = calculateJobBilling(job.estimatedCost, job.advancePaid, job.finalCost);
+  const billing = calculateJobBilling(job.estimatedCost, job.advancePaid, job.finalCost, job.status);
   const anonymized = isJobAnonymized(job);
 
   const shopNameDisplay = shop.shopName?.trim() || 'Apni Dukaan Ka Naam';

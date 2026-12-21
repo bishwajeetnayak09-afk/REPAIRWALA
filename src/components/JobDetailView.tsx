@@ -366,10 +366,12 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
     : '';
 
   // Authoritative client display calculation (backend/repo recalculates again on save!)
+  const effectiveStatus = isReadOnlyLocked ? job.status : status;
   const liveBilling = calculateJobBilling(
     job.estimatedCost,
     Number(advancePaid) || 0,
     finalCost === '' ? null : Number(finalCost),
+    effectiveStatus,
   );
 
   const overdue = isJobOverdue(job);

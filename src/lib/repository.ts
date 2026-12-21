@@ -62,6 +62,7 @@ import {
   normalizePhone,
   recordFailedAttempt,
   recordTrackFailedAttempt,
+  resolveTrackingBalance,
   roundMoney,
   sanitizeText,
   validateAdvanceWithinTotal,
@@ -262,7 +263,8 @@ function mapJobRow(row: Record<string, unknown>): JobCard {
       ? Math.max(0, roundMoney(Number(finalRaw)))
       : null;
 
-  const billing = calculateJobBilling(estimatedCost, advancePaid, finalCost);
+  const status = normalizeStatus(row.status);
+  const billing = calculateJobBilling(estimatedCost, advancePaid, finalCost, status);
   const { itemType, itemModel } = parseItem(row.item ?? row.item_type);
   const createdAt = typeof row.created_at === 'string' ? row.created_at : new Date().toISOString();
   const updatedAt = typeof row.updated_at === 'string' ? row.updated_at : createdAt;
@@ -293,9 +295,9 @@ function mapJobRow(row: Record<string, unknown>): JobCard {
     estimatedCost,
     advancePaid: billing.advancePaid,
     finalCost,
-    // Always recomputed from final/estimate - paid_amount; never trusted from client or stale column
+    // Always recomputed from final/estimate - paid_amount (and 0 if Cancelled); never trusted from stale column
     balanceAmount: billing.balanceAmount,
-    status: normalizeStatus(row.status),
+    status,
     deliveryDate: typeof row.delivery_date === 'string' ? row.delivery_date : '',
     dpdpConsent: true,
     dpdpConsentAt: createdAt,
@@ -1725,19 +1727,15 @@ export async function trackJobPublic(
     };
   }
 
-  // Prefer server-computed balance from updated track_job RPC; fallback safely if legacy RPC is live
-  const hasServerBalance =
-    row.balance !== undefined && row.balance !== null && Number.isFinite(Number(row.balance));
-  const fallbackBilling = calculateJobBilling(
-    Number(row.estimate ?? row.estimated_cost ?? 0),
-    Number(row.paid_amount ?? row.advance_paid ?? 0),
-    row.final_amount !== null && row.final_amount !== undefined && row.final_amount !== ''
-      ? Number(row.final_amount)
-      : null,
-  );
-  const balanceAmount = hasServerBalance
-    ? Math.max(0, roundMoney(Number(row.balance)))
-    : fallbackBilling.balanceAmount;
+  // Prefer server-computed balance from updated track_job RPC; force 0 when Cancelled
+  const status = normalizeStatus(row.status);
+  const balanceAmount = resolveTrackingBalance({
+    status,
+    serverBalance: row.balance,
+    estimatedCost: row.estimate ?? row.estimated_cost,
+    advancePaid: row.paid_amount ?? row.advance_paid,
+    finalCost: row.final_amount,
+  });
 
   const maskedPhone =
     typeof row.masked_phone === 'string' && row.masked_phone.trim()
@@ -1758,7 +1756,7 @@ export async function trackJobPublic(
       itemType: null,
       itemModel: '',
       problem: typeof row.problem === 'string' ? row.problem : '',
-      status: normalizeStatus(row.status),
+      status,
       deliveryDate: typeof row.delivery_date === 'string' ? row.delivery_date : '',
       // Never expose raw cost/expense/estimate/profit on customer tracking view
       estimatedCost: null,

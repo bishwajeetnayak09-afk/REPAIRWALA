@@ -19,6 +19,7 @@ import {
   filterKhataJobs,
   formatJobCode,
   generateRandomJobCode,
+  getEffectiveJobBalance,
   hasSuccessfulPaymentRecord,
   isConfirmDeletePhraseValid,
   isJobAnonymized,
@@ -39,6 +40,7 @@ import {
   normalizePhone,
   recordFailedAttempt,
   recordTrackFailedAttempt,
+  resolveTrackingBalance,
   sanitizeText,
   toIstDateIso,
   validateAdvanceWithinTotal,
@@ -1001,4 +1003,132 @@ test('Phase 4 todayCount respects Asia/Kolkata (IST) midnight boundary and Whats
     }
   }
 });
+
+test('effective balance helper returns 0 for Cancelled jobs, exact balance for active statuses, and 0 when overpaid', () => {
+  // Cancelled with unpaid estimate or finalCost always returns 0
+  assert.equal(
+    getEffectiveJobBalance({
+      estimatedCost: 1500,
+      advancePaid: 200,
+      finalCost: null,
+      status: 'Cancelled',
+    }),
+    0,
+  );
+  assert.equal(
+    getEffectiveJobBalance({
+      estimatedCost: 1500,
+      advancePaid: 300,
+      finalCost: 2000,
+      status: '  cancelled  ',
+    }),
+    0,
+  );
+
+  // calculateJobBilling preserves historical totalCost and advancePaid while zeroing balanceAmount for Cancelled
+  const cancelledBilling = calculateJobBilling(1500, 300, 2000, 'Cancelled');
+  assert.equal(cancelledBilling.totalCost, 2000);
+  assert.equal(cancelledBilling.advancePaid, 300);
+  assert.equal(cancelledBilling.balanceAmount, 0);
+
+  // Pending / Repairing / Ready / Delivered unpaid return exact balance
+  assert.equal(
+    getEffectiveJobBalance({ estimatedCost: 1200, advancePaid: 400, finalCost: null, status: 'Pending' }),
+    800,
+  );
+  assert.equal(
+    getEffectiveJobBalance({ estimatedCost: 1200, advancePaid: 400, finalCost: 1500, status: 'Repairing' }),
+    1100,
+  );
+  assert.equal(
+    getEffectiveJobBalance({ estimatedCost: 1000, advancePaid: 250, finalCost: 1000, status: 'Ready' }),
+    750,
+  );
+  assert.equal(
+    getEffectiveJobBalance({ estimatedCost: 1000, advancePaid: 600, finalCost: 1000, status: 'Delivered' }),
+    400,
+  );
+
+  // Overpaid returns 0
+  assert.equal(
+    getEffectiveJobBalance({ estimatedCost: 1000, advancePaid: 1250, finalCost: 1000, status: 'Delivered' }),
+    0,
+  );
+  assert.equal(
+    calculateJobBilling(1000, 1250, 1000, 'Delivered').balanceAmount,
+    0,
+  );
+
+  // Tracking balance forces 0 for Cancelled even if stale server balance is returned
+  assert.equal(
+    resolveTrackingBalance({
+      status: 'Cancelled',
+      serverBalance: 1500,
+      estimatedCost: 2000,
+      advancePaid: 500,
+      finalCost: 2000,
+    }),
+    0,
+  );
+  assert.equal(
+    resolveTrackingBalance({
+      status: 'Ready',
+      serverBalance: 750,
+      estimatedCost: 1000,
+      advancePaid: 250,
+      finalCost: 1000,
+    }),
+    750,
+  );
+  assert.equal(
+    resolveTrackingBalance({
+      status: 'Pending',
+      serverBalance: null,
+      estimatedCost: 1000,
+      advancePaid: 250,
+      finalCost: null,
+    }),
+    750,
+  );
+
+  // WhatsApp message for Cancelled job never asks for or shows a payable balance
+  const cancelledJob: JobCard = {
+    id: 'j-cancel-wa',
+    shopId: 's1',
+    jobCode: 'JOB-5T6Y7U',
+    customerName: 'Suresh',
+    customerPhone: '9876543210',
+    itemType: 'Mobile',
+    itemModel: 'Vivo',
+    problem: 'Water damage',
+    photoPath: null,
+    estimatedCost: 2000,
+    advancePaid: 500,
+    finalCost: 2000,
+    balanceAmount: 0,
+    status: 'Cancelled',
+    deliveryDate: '2026-12-22',
+    dpdpConsent: true,
+    dpdpConsentAt: '2026-12-21T00:00:00Z',
+    customerDataDeletedAt: null,
+    notes: '',
+    delivered_at: null,
+    cancelled_at: '2026-12-21T05:00:00Z',
+    cancel_reason: 'Customer declined estimate',
+    createdAt: '2026-12-21T00:00:00Z',
+    updatedAt: '2026-12-21T05:00:00Z',
+  };
+
+  for (const mode of ['status', 'khata'] as const) {
+    const waText = decodeURIComponent(buildWhatsAppUrl(cancelledJob, 'Sharma Telecom', mode));
+    assert.ok(waText.includes('Status: Cancelled'));
+    assert.equal(waText.includes('Baki Paisa'), false);
+    assert.equal(waText.includes('Full Paid'), false);
+    assert.equal(waText.includes('payment clear'), false);
+    assert.equal(waText.includes('1,500'), false);
+    assert.equal(waText.includes('1500'), false);
+    assert.equal(waText.includes('Customer declined estimate'), false);
+  }
+});
+
 

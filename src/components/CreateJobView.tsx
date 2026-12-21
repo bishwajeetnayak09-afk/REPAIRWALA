@@ -88,6 +88,7 @@ export const CreateJobView: React.FC<CreateJobViewProps> = ({
     Number(estimatedCost) || 0,
     Number(advancePaid) || 0,
     null,
+    'Pending',
   );
 
   const quotaProActive = isProPlanActiveForQuota(shop.plan, shop.planExpiresAt);
