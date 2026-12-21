@@ -177,7 +177,8 @@ export const PrintableBillModal: React.FC<PrintableBillModalProps> = ({
                 <tr>
                   <td className="py-3 text-black">
                     {job.itemType}
-                    {job.itemModel ? ` (${job.itemModel})` : ''} — Total Bill Amount
+                    {job.itemModel ? ` (${job.itemModel})` : ''} —{' '}
+                    {job.finalCost !== null ? 'Final Cost' : 'Final Cost (Est.)'}
                   </td>
                   <td className="py-3 text-right font-mono font-semibold text-black tabular-nums">
                     {formatINR(billing.totalCost)}

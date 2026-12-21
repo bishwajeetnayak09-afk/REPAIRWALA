@@ -27,8 +27,11 @@ import {
   countJobsInCalendarMonth,
   evaluateMonthlyJobLimit,
   evaluateProOfferPricing,
+  filterKhataJobs,
   formatINR,
+  getLocalTodayIso,
   isJobAnonymized,
+  isJobOverdue,
 } from '../utils/security';
 import { computeNextJobNo } from '../lib/repository';
 import { TiltCard } from './TiltCard';
@@ -89,7 +92,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [showProModal, setShowProModal] = useState(false);
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = getLocalTodayIso();
   const stats = useMemo(() => computeDashboardStats(jobs, todayIso), [jobs, todayIso]);
   const monthlyJobCount = useMemo(() => countJobsInCalendarMonth(jobs), [jobs]);
   const planUsage = useMemo(
@@ -114,12 +117,14 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
 
   const filteredJobs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const qDigits = q.replace(/\D/g, '');
     return jobs.filter((job) => {
       if (statusFilter !== 'All' && job.status !== statusFilter) return false;
       if (!q) return true;
       return (
         job.customerName.toLowerCase().includes(q) ||
         job.customerPhone.includes(q) ||
+        (qDigits.length >= 3 && job.customerPhone.includes(qDigits)) ||
         job.jobCode.toLowerCase().includes(q) ||
         job.itemType.toLowerCase().includes(q) ||
         (isJobAnonymized(job) && 'customer data deleted'.includes(q))
@@ -127,16 +132,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     });
   }, [jobs, searchQuery, statusFilter]);
 
-  const khataJobs = useMemo(
-    () =>
-      jobs
-        .map((j) => ({
-          job: j,
-          billing: calculateJobBilling(j.estimatedCost, j.advancePaid, j.finalCost),
-        }))
-        .filter((entry) => entry.billing.balanceAmount > 0),
-    [jobs],
-  );
+  const khataJobs = useMemo(() => filterKhataJobs(jobs), [jobs]);
 
   const handleOpenJob = (jobId: string) => {
     setSelectedJobId(jobId);
@@ -343,18 +339,28 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                 <div className="rw-glass rounded-3xl overflow-hidden divide-y divide-white/[0.07]">
                   {khataJobs.map(({ job, billing }) => {
                     const anonymized = isJobAnonymized(job);
+                    const overdue = isJobOverdue(job, todayIso);
                     const waKhataUrl = buildWhatsAppUrl(job, displayShopName, 'khata');
                     return (
                       <div
                         key={job.id}
-                        className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 hover:bg-white/[0.03] transition"
+                        className={`p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 hover:bg-white/[0.03] transition ${
+                          overdue ? 'bg-rose-950/15 border-l-2 border-l-rose-400' : ''
+                        }`}
                       >
                         <button
                           type="button"
                           onClick={() => handleOpenJob(job.id)}
                           className="text-left min-w-0 flex-1 cursor-pointer"
                         >
-                          <p className="font-mono text-xs text-violet-300">{job.jobCode}</p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-mono text-xs text-violet-300">{job.jobCode}</p>
+                            {overdue && (
+                              <span className="rounded-full border border-rose-400/45 bg-rose-950/45 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-rose-200">
+                                Overdue
+                              </span>
+                            )}
+                          </div>
                           <p className="text-base font-semibold text-white truncate">
                             {anonymized ? 'Customer data deleted' : job.customerName}
                           </p>
@@ -426,7 +432,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                     type="search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Naam, phone number ya JOB-1001 search karo..."
+                    placeholder="Naam, phone number ya Job ID search karo..."
                     className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 pl-11 pr-4 text-sm text-white placeholder:text-[#6e6e7d] focus:border-violet-400 focus:outline-none"
                   />
                 </div>
@@ -475,6 +481,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                 <div className="rw-glass rounded-3xl overflow-hidden divide-y divide-white/[0.07]">
                   {filteredJobs.map((job) => {
                     const anonymized = isJobAnonymized(job);
+                    const overdue = isJobOverdue(job, todayIso);
                     const billing = calculateJobBilling(
                       job.estimatedCost,
                       job.advancePaid,
@@ -485,7 +492,9 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                         key={job.id}
                         type="button"
                         onClick={() => handleOpenJob(job.id)}
-                        className="w-full p-4 sm:p-5 flex items-center justify-between gap-4 text-left hover:bg-white/[0.04] transition cursor-pointer"
+                        className={`w-full p-4 sm:p-5 flex items-center justify-between gap-4 text-left hover:bg-white/[0.04] transition cursor-pointer ${
+                          overdue ? 'bg-rose-950/15 border-l-2 border-l-rose-400' : ''
+                        }`}
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs">
@@ -496,6 +505,11 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                             </span>
                             <span className="text-[#5e5e6c]" aria-hidden="true">·</span>
                             <span className="text-[#9b9ba8]">{job.itemType}</span>
+                            {overdue && (
+                              <span className="rounded-full border border-rose-400/45 bg-rose-950/45 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-rose-200">
+                                Overdue
+                              </span>
+                            )}
                           </div>
                           <p className="text-base font-semibold text-white truncate mt-1">
                             {anonymized ? 'Customer data deleted' : job.customerName}
@@ -505,6 +519,16 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                               ? `Customer data deleted · ${job.problem}`
                               : `+91 ${job.customerPhone} · ${job.problem}`}
                           </p>
+                          {job.deliveryDate && (
+                            <p
+                              className={`text-[11px] font-mono mt-1 ${
+                                overdue ? 'text-rose-300 font-semibold' : 'text-[#7d7d8c]'
+                              }`}
+                            >
+                              Delivery: {job.deliveryDate}
+                              {overdue ? ' (Overdue)' : ''}
+                            </p>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-3 shrink-0">
@@ -613,7 +637,8 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                   </h2>
                   <p className="text-sm sm:text-base text-[#9b9ba8] max-w-md mx-auto">
                     Dashboard bilkul fresh aur empty hai (0 jobs, ₹0). Pehla repair job card
-                    banayein — auto ID <span className="font-mono text-white">JOB-1001</span> milega.
+                    banayein — unique random Job ID (jaise{' '}
+                    <span className="font-mono text-white">JOB-8X4K2P</span>) apne aap banega.
                   </p>
                   <button
                     type="button"
@@ -640,6 +665,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                   </div>
                   <div className="rw-glass rounded-3xl overflow-hidden divide-y divide-white/[0.07]">
                     {jobs.slice(0, 5).map((job) => {
+                      const overdue = isJobOverdue(job, todayIso);
                       const billing = calculateJobBilling(
                         job.estimatedCost,
                         job.advancePaid,
@@ -650,15 +676,22 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                           key={job.id}
                           type="button"
                           onClick={() => handleOpenJob(job.id)}
-                          className="w-full p-4 sm:p-5 flex items-center justify-between gap-4 text-left hover:bg-white/[0.04] transition cursor-pointer"
+                          className={`w-full p-4 sm:p-5 flex items-center justify-between gap-4 text-left hover:bg-white/[0.04] transition cursor-pointer ${
+                            overdue ? 'bg-rose-950/15 border-l-2 border-l-rose-400' : ''
+                          }`}
                         >
                           <div className="min-w-0">
-                            <p className="text-xs font-mono text-violet-300">
-                              {job.jobCode}{' '}
-                              <span className="text-[#5e5e6c]">·</span>{' '}
+                            <p className="text-xs font-mono text-violet-300 flex flex-wrap items-center gap-1.5">
+                              <span>{job.jobCode}</span>
+                              <span className="text-[#5e5e6c]">·</span>
                               <span className={renderStatusColor(job.status)}>
                                 {renderStatusText(job.status)}
                               </span>
+                              {overdue && (
+                                <span className="rounded-full border border-rose-400/45 bg-rose-950/45 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-rose-200">
+                                  Overdue
+                                </span>
+                              )}
                             </p>
                             <p className="text-base font-semibold text-white truncate mt-0.5">
                               {isJobAnonymized(job) ? 'Customer data deleted' : job.customerName}

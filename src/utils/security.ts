@@ -17,7 +17,13 @@ import {
 const MAX_MONETARY_AMOUNT = 1_000_000;
 export const MAX_LOGIN_ATTEMPTS = 5;
 export const RATE_LIMIT_LOCKOUT_MS = 5 * 60 * 1000; // 5 minutes
+export const MAX_TRACK_ATTEMPTS = 10;
+export const TRACK_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+export const TRACK_RATE_LIMIT_LOCKOUT_MS = 15 * 60 * 1000; // 15 minutes
 export const MAX_UPLOAD_BYTES = 3 * 1024 * 1024; // 3 MB
+/** Unambiguous uppercase alphanumeric charset (excludes confusing 0, O, 1, I) */
+export const JOB_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+export const JOB_CODE_RANDOM_LENGTH = 6;
 
 const BLOCKED_EXTENSIONS = [
   '.php',
@@ -84,13 +90,79 @@ export function isValidEmail(raw: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleaned) && cleaned.length <= 120;
 }
 
+/** Masks a phone number for public tracking display, keeping only the last 4 digits */
+export function maskPhoneNumber(raw: string): string {
+  const digits = extractLast10Digits(raw);
+  if (digits.length < 4) return '******';
+  return `${'*'.repeat(Math.max(6, digits.length - 4))}${digits.slice(-4)}`;
+}
+
+/**
+ * Validates both:
+ * - Legacy sequential Job IDs (e.g. JOB-1001, JOB-1042)
+ * - New random unguessable Job IDs (e.g. JOB-8X4K2P, excluding 0, O, 1, I)
+ */
 export function isValidJobCode(raw: string): boolean {
-  return /^JOB-\d{4,}$/i.test(raw.trim());
+  const cleaned = raw.trim().toUpperCase();
+  return /^JOB-\d{4,}$/.test(cleaned) || /^JOB-[2-9A-HJ-NP-Z]{6,10}$/.test(cleaned);
+}
+
+/**
+ * Generates a random, unguessable Job ID (e.g. JOB-8X4K2P) using CSPRNG.
+ * Excludes confusing characters 0, O, 1, I.
+ */
+export function generateRandomJobCode(length = JOB_CODE_RANDOM_LENGTH): string {
+  const safeLen = Math.max(6, Math.min(10, Math.floor(length)));
+  const alphaLen = JOB_CODE_ALPHABET.length; // 32 (divides 256 evenly — zero modulo bias)
+  const bytes = new Uint8Array(safeLen);
+
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    throw new Error('Secure random generator is unavailable in this environment.');
+  }
+
+  let suffix = '';
+  for (let i = 0; i < safeLen; i += 1) {
+    suffix += JOB_CODE_ALPHABET[bytes[i] % alphaLen];
+  }
+  return `JOB-${suffix}`;
 }
 
 export function formatJobCode(sequenceNumber: number): string {
   const safeNum = Math.max(1001, Math.floor(sequenceNumber));
   return `JOB-${safeNum}`;
+}
+
+/** Returns local calendar date in YYYY-MM-DD format (avoids UTC offset shifting IST dates). */
+export function getLocalTodayIso(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/** Returns true when deliveryDate has passed and the job is not yet Delivered (and not anonymised). */
+export function isJobOverdue(
+  job: Pick<JobCard, 'deliveryDate' | 'status' | 'customerDataDeletedAt'>,
+  todayIsoDate: string = getLocalTodayIso(),
+): boolean {
+  if (isJobAnonymized(job)) return false;
+  const normalizedStatus = typeof job.status === 'string' ? job.status.trim().toLowerCase() : '';
+  if (normalizedStatus === 'delivered' || normalizedStatus === 'cancelled') return false;
+  const dateStr = typeof job.deliveryDate === 'string' ? job.deliveryDate.trim() : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  return dateStr < todayIsoDate;
+}
+
+/** Returns only jobs with pending balance > 0 for the Khata ledger. */
+export function filterKhataJobs(jobs: readonly JobCard[]) {
+  return jobs
+    .map((job) => ({
+      job,
+      billing: calculateJobBilling(job.estimatedCost, job.advancePaid, job.finalCost),
+    }))
+    .filter((entry) => entry.billing.balanceAmount > 0);
 }
 
 export function roundMoney(amount: number): number {
@@ -175,6 +247,13 @@ export function validateCreateJobInput(
 
   const advCheck = validateMoneyAmount(input.advancePaid, 'Advance amount');
   if (!advCheck.ok) return advCheck;
+
+  if (advCheck.value > estCheck.value) {
+    return {
+      ok: false,
+      error: 'Advance amount, estimated cost se zyada nahi ho sakta.',
+    };
+  }
 
   if (!input.deliveryDate || !/^\d{4}-\d{2}-\d{2}$/.test(input.deliveryDate)) {
     return { ok: false, error: 'Delivery date select karo.' };
@@ -288,7 +367,27 @@ export function verifyImageMagicBytes(bytes: Uint8Array, mimeType: string): bool
   return false;
 }
 
-/** Pure sliding rate-limiter state machine (5 failed attempts -> 5-minute lockout) */
+/** Validates that advance/paid amount never exceeds the effective total (finalCost or estimatedCost). */
+export function validateAdvanceWithinTotal(params: {
+  estimatedCost: number;
+  finalCost: number | null;
+  advancePaid: number;
+}): { ok: true; totalCap: number } | { ok: false; error: string } {
+  const totalCap =
+    params.finalCost !== null && Number.isFinite(params.finalCost) && params.finalCost >= 0
+      ? roundMoney(params.finalCost)
+      : roundMoney(Math.max(0, params.estimatedCost));
+  const safeAdv = roundMoney(Math.max(0, params.advancePaid));
+  if (safeAdv > totalCap) {
+    return {
+      ok: false,
+      error: `Advance / paid amount total cost (${formatINR(totalCap)}) se zyada nahi ho sakta.`,
+    };
+  }
+  return { ok: true, totalCap };
+}
+
+/** Pure sliding rate-limiter state machine (5 failed attempts -> 5-minute lockout) for login/auth */
 export function evaluateRateLimit(
   state: RateLimitState,
   nowMs: number,
@@ -325,6 +424,62 @@ export function recordFailedAttempt(state: RateLimitState, nowMs: number): RateL
   }
   return {
     attempts: nextAttempts,
+    lockedUntil: null,
+  };
+}
+
+/**
+ * Pure sliding-window rate limiter for public tracking (frontend-only safeguard):
+ * Blocks for 15 minutes after 10 wrong attempts within a 15-minute window.
+ */
+export function evaluateTrackRateLimit(
+  state: RateLimitState,
+  nowMs: number,
+): { allowed: boolean; remainingLockMs: number; attemptsLeft: number } {
+  if (state.lockedUntil && state.lockedUntil > nowMs) {
+    return {
+      allowed: false,
+      remainingLockMs: state.lockedUntil - nowMs,
+      attemptsLeft: 0,
+    };
+  }
+  const cutoff = nowMs - TRACK_RATE_LIMIT_WINDOW_MS;
+  const recent = Array.isArray(state.attemptTimestamps)
+    ? state.attemptTimestamps.filter((ts) => typeof ts === 'number' && ts > cutoff && ts <= nowMs)
+    : [];
+  if (state.lockedUntil && state.lockedUntil <= nowMs) {
+    return {
+      allowed: true,
+      remainingLockMs: 0,
+      attemptsLeft: MAX_TRACK_ATTEMPTS,
+    };
+  }
+  return {
+    allowed: true,
+    remainingLockMs: 0,
+    attemptsLeft: Math.max(0, MAX_TRACK_ATTEMPTS - recent.length),
+  };
+}
+
+export function recordTrackFailedAttempt(state: RateLimitState, nowMs: number): RateLimitState {
+  const cutoff = nowMs - TRACK_RATE_LIMIT_WINDOW_MS;
+  const base =
+    state.lockedUntil && state.lockedUntil <= nowMs
+      ? []
+      : Array.isArray(state.attemptTimestamps)
+      ? state.attemptTimestamps.filter((ts) => typeof ts === 'number' && ts > cutoff && ts <= nowMs)
+      : [];
+  const nextTimestamps = [...base, nowMs];
+  if (nextTimestamps.length >= MAX_TRACK_ATTEMPTS) {
+    return {
+      attempts: nextTimestamps.length,
+      attemptTimestamps: nextTimestamps,
+      lockedUntil: nowMs + TRACK_RATE_LIMIT_LOCKOUT_MS,
+    };
+  }
+  return {
+    attempts: nextTimestamps.length,
+    attemptTimestamps: nextTimestamps,
     lockedUntil: null,
   };
 }
@@ -482,15 +637,21 @@ export function buildWhatsAppUrl(job: JobCard, shopName: string, mode: 'status' 
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const trackUrl = origin ? `${origin}/track?id=${encodeURIComponent(job.jobCode)}` : '';
 
+  const balanceLine =
+    billing.balanceAmount > 0
+      ? `Baki Paisa (Balance): ${formatINR(billing.balanceAmount)}`
+      : `Payment Status: Full Paid (${formatINR(0)} balance)`;
+
   let message = '';
   if (mode === 'khata') {
     message = [
       `Namaste ${safeCustomer} ji,`,
       `${safeShop} se payment reminder:`,
       `Job ID: ${job.jobCode} (${job.itemType}${job.itemModel ? ` - ${job.itemModel}` : ''})`,
+      `Status: ${job.status}`,
       `Total Bill: ${formatINR(billing.totalCost)}`,
       `Advance Jama: ${formatINR(billing.advancePaid)}`,
-      `Baki Paisa: ${formatINR(billing.balanceAmount)}`,
+      balanceLine,
       `Kripya baki payment clear karein. Dhanyawad.`,
     ].join('\n');
   } else if (job.status === 'Ready') {
@@ -500,9 +661,10 @@ export function buildWhatsAppUrl(job: JobCard, shopName: string, mode: 'status' 
       `Shop: ${safeShop}`,
       `Job ID: ${job.jobCode}`,
       `Item: ${job.itemType}${job.itemModel ? ` (${job.itemModel})` : ''}`,
+      `Status: Ready`,
       `Total Cost: ${formatINR(billing.totalCost)}`,
       `Advance: ${formatINR(billing.advancePaid)}`,
-      `Baki Paisa: ${formatINR(billing.balanceAmount)}`,
+      balanceLine,
       trackUrl ? `Live Status: ${trackUrl}` : '',
     ]
       .filter(Boolean)
@@ -515,7 +677,7 @@ export function buildWhatsAppUrl(job: JobCard, shopName: string, mode: 'status' 
       `Item: ${job.itemType}${job.itemModel ? ` (${job.itemModel})` : ''}`,
       `Status: ${job.status}`,
       job.deliveryDate ? `Delivery Date: ${job.deliveryDate}` : '',
-      `Baki Paisa: ${formatINR(billing.balanceAmount)}`,
+      balanceLine,
       trackUrl ? `Track Karein: ${trackUrl}` : '',
     ]
       .filter(Boolean)

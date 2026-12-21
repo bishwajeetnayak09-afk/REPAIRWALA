@@ -11,7 +11,6 @@ import {
   evaluateMonthlyJobLimit,
   evaluateProOfferPricing,
   formatINR,
-  formatJobCode,
   validateUploadMetadata,
   verifyImageMagicBytes,
 } from '../utils/security';
@@ -29,9 +28,7 @@ interface CreateJobViewProps {
 
 export const CreateJobView: React.FC<CreateJobViewProps> = ({
   shop,
-  currentJobCount,
   monthlyJobCount,
-  nextJobCode,
   onSubmitJob,
   onOpenProModal,
   onCancel,
@@ -135,7 +132,7 @@ export const CreateJobView: React.FC<CreateJobViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="font-mono text-xs text-violet-300">
-            Next Job ID: {nextJobCode || formatJobCode(1001 + currentJobCount)}
+            Job ID: Auto-generated random (e.g. JOB-8X4K2P)
           </p>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-white mt-1">
             Naya Kaam Add Karo
@@ -367,6 +364,12 @@ export const CreateJobView: React.FC<CreateJobViewProps> = ({
               </span>
             </div>
           </div>
+          {billingPreview.overpaidAmount > 0 && (
+            <p role="alert" className="text-xs text-rose-300 flex items-center gap-1.5 -mt-3">
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Advance amount, estimated cost se zyada nahi ho sakta.</span>
+            </p>
+          )}
 
           <div>
             <label htmlFor="job-notes" className="block text-xs font-medium text-[#b4b4c0] mb-1.5">

@@ -18,6 +18,8 @@ import {
   isConfirmDeletePhraseValid,
   isJobAnonymized,
   isJobLockedAfterDelivery,
+  isJobOverdue,
+  validateAdvanceWithinTotal,
   validateDeliveredPaymentAddition,
 } from '../utils/security';
 import { PrintableBillModal } from './PrintableBillModal';
@@ -56,7 +58,7 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
   const [notes, setNotes] = useState<string>(job.notes);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
-  const [confirmPendingDelivered, setConfirmPendingDelivered] = useState(false);
+  const [confirmDeliveredMode, setConfirmDeliveredMode] = useState<'save' | 'paid' | null>(null);
   const [addPaymentInput, setAddPaymentInput] = useState('');
   const [addingPayment, setAddingPayment] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -70,12 +72,12 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
     setFinalCost(job.finalCost !== null ? String(job.finalCost) : String(job.estimatedCost));
     setAdvancePaid(String(job.advancePaid));
     setNotes(job.notes);
-    setConfirmPendingDelivered(false);
+    setConfirmDeliveredMode(null);
   }, [job.id, job.status, job.finalCost, job.estimatedCost, job.advancePaid, job.notes]);
 
   useEffect(() => {
     setFeedback(null);
-    setConfirmPendingDelivered(false);
+    setConfirmDeliveredMode(null);
     setAddPaymentInput('');
     setAddingPayment(false);
     setConfirmDelete(false);
@@ -103,20 +105,33 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
     finalCost === '' ? null : Number(finalCost),
   );
 
-  const isMarkingDeliveredWithPendingBalance =
-    !isReadOnlyLocked && status === 'Delivered' && liveBilling.balanceAmount > 0;
+  const overdue = isJobOverdue(job);
+  const isMarkingDelivered = !isReadOnlyLocked && status === 'Delivered';
+  const hasPendingBalance = liveBilling.balanceAmount > 0;
 
   const commitSave = async () => {
     setFeedback(null);
+    const parsedFinal = finalCost === '' ? null : Number(finalCost);
+    const parsedPaid = Number(advancePaid || 0);
+    const capCheck = validateAdvanceWithinTotal({
+      estimatedCost: job.estimatedCost,
+      finalCost: parsedFinal,
+      advancePaid: parsedPaid,
+    });
+    if (!capCheck.ok) {
+      setFeedback({ type: 'err', text: capCheck.error });
+      return;
+    }
+
     setSaving(true);
     const res = await onUpdate(job.id, {
       status,
-      finalCost: finalCost === '' ? null : Number(finalCost),
-      advancePaid: Number(advancePaid || 0),
+      finalCost: parsedFinal,
+      advancePaid: parsedPaid,
       notes,
     });
     setSaving(false);
-    setConfirmPendingDelivered(false);
+    setConfirmDeliveredMode(null);
     if (res.ok) {
       setFeedback({ type: 'ok', text: 'Job card update ho gaya. Balance auto-recalculated hai.' });
     } else {
@@ -135,28 +150,31 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
       });
       return;
     }
-    if (isMarkingDeliveredWithPendingBalance && !confirmPendingDelivered) {
+    const parsedFinal = finalCost === '' ? null : Number(finalCost);
+    const parsedPaid = Number(advancePaid || 0);
+    const capCheck = validateAdvanceWithinTotal({
+      estimatedCost: job.estimatedCost,
+      finalCost: parsedFinal,
+      advancePaid: parsedPaid,
+    });
+    if (!capCheck.ok) {
+      setFeedback({ type: 'err', text: capCheck.error });
+      return;
+    }
+    if (isMarkingDelivered && confirmDeliveredMode !== 'save') {
       setFeedback(null);
-      setConfirmPendingDelivered(true);
+      setConfirmDeliveredMode('save');
       return;
     }
     await commitSave();
   };
 
-  const handleMarkPaid = async () => {
-    if (isReadOnlyLocked) {
-      setFeedback({
-        type: 'err',
-        text: isAnonymized
-          ? 'Customer data delete hone ke baad job record read-only hai — edit nahi ki ja sakti.'
-          : 'Delivered job lock hai — sirf baki payment add ki ja sakti hai.',
-      });
-      return;
-    }
+  const commitMarkPaid = async () => {
+    if (isReadOnlyLocked) return;
     const settledAmount = liveBilling.totalCost;
     setAdvancePaid(String(settledAmount));
     setStatus('Delivered');
-    setConfirmPendingDelivered(false);
+    setConfirmDeliveredMode(null);
     setSaving(true);
     const res = await onUpdate(job.id, {
       status: 'Delivered',
@@ -170,6 +188,20 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
     } else {
       setFeedback({ type: 'err', text: res.error });
     }
+  };
+
+  const handleMarkPaid = async () => {
+    if (isReadOnlyLocked) {
+      setFeedback({
+        type: 'err',
+        text: isAnonymized
+          ? 'Customer data delete hone ke baad job record read-only hai — edit nahi ki ja sakti.'
+          : 'Delivered job lock hai — sirf baki payment add ki ja sakti hai.',
+      });
+      return;
+    }
+    setFeedback(null);
+    setConfirmDeliveredMode('paid');
   };
 
   const handleAddDeliveredPayment = async () => {
@@ -273,16 +305,32 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
             className="inline-flex items-center gap-2 min-h-[42px] rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-4 text-xs sm:text-sm font-medium text-white transition cursor-pointer whitespace-nowrap"
           >
             <Printer className="h-4 w-4" aria-hidden="true" />
-            <span>Print Bill PDF</span>
+            <span>Generate Bill</span>
           </button>
         </div>
       </div>
 
       {/* Printable Invoice / Bill Sheet */}
-      <div className="rw-glass rounded-3xl p-6 sm:p-8 space-y-6">
+      <div
+        className={`rw-glass rounded-3xl p-6 sm:p-8 space-y-6 ${
+          overdue ? 'border border-rose-500/45 shadow-[0_0_24px_-8px_rgba(244,63,94,0.35)]' : ''
+        }`}
+      >
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/10 pb-5">
           <div>
-            <p className="font-mono text-xs text-violet-300">{job.jobCode}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-mono text-xs text-violet-300">{job.jobCode}</p>
+              {job.serialNo ? (
+                <span className="font-mono text-[11px] text-[#8f8fa0]">
+                  · Ref #{job.serialNo}
+                </span>
+              ) : null}
+              {overdue && (
+                <span className="rounded-full border border-rose-400/45 bg-rose-950/45 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-rose-200">
+                  Overdue
+                </span>
+              )}
+            </div>
             <h1 className="font-display text-2xl sm:text-3xl font-bold text-white mt-1">
               {isAnonymized ? 'Customer data deleted' : job.customerName}
             </h1>
@@ -303,7 +351,14 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
             )}
             {shop.address && <p className="text-xs text-[#7d7d8c] mt-0.5">{shop.address}</p>}
             {job.deliveryDate && (
-              <p className="font-mono text-xs text-[#9b9ba8] mt-1">Delivery: {job.deliveryDate}</p>
+              <p
+                className={`font-mono text-xs mt-1 ${
+                  overdue ? 'text-rose-300 font-semibold' : 'text-[#9b9ba8]'
+                }`}
+              >
+                Delivery: {job.deliveryDate}
+                {overdue ? ' (Overdue)' : ''}
+              </p>
             )}
           </div>
         </div>
@@ -414,7 +469,7 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
                 disabled={isReadOnlyLocked}
                 onClick={() => {
                   setStatus(s);
-                  setConfirmPendingDelivered(false);
+                  setConfirmDeliveredMode(null);
                 }}
                 className={`min-h-[44px] rounded-2xl border text-xs sm:text-sm font-medium transition ${
                   isReadOnlyLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
@@ -444,7 +499,7 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
               value={finalCost}
               onChange={(e) => {
                 setFinalCost(e.target.value);
-                setConfirmPendingDelivered(false);
+                setConfirmDeliveredMode(null);
               }}
               className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 font-mono text-sm text-white focus:border-violet-400 focus:outline-none tabular-nums disabled:opacity-60 disabled:cursor-not-allowed"
             />
@@ -462,7 +517,7 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
               value={advancePaid}
               onChange={(e) => {
                 setAdvancePaid(e.target.value);
-                setConfirmPendingDelivered(false);
+                setConfirmDeliveredMode(null);
               }}
               className="w-full min-h-[46px] rounded-2xl border border-white/15 bg-black/50 px-4 font-mono text-sm text-white focus:border-violet-400 focus:outline-none tabular-nums disabled:opacity-60 disabled:cursor-not-allowed"
             />
@@ -525,8 +580,8 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
           </div>
         )}
 
-        {/* Pending balance warning before marking Delivered */}
-        {isMarkingDeliveredWithPendingBalance && (
+        {/* Always confirm before marking a job Delivered (with extra warning if balance is pending) */}
+        {(isMarkingDelivered || confirmDeliveredMode !== null) && !isReadOnlyLocked && (
           <div
             role="alert"
             className="rounded-2xl border border-amber-400/40 bg-amber-950/30 p-3.5 text-xs sm:text-sm text-amber-100 space-y-2.5"
@@ -534,28 +589,52 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
             <div className="flex items-start gap-2">
               <ShieldAlert className="h-4 w-4 shrink-0 text-amber-300 mt-0.5" aria-hidden="true" />
               <span>
-                Warning: Is job par abhi{' '}
-                <strong className="font-mono text-white">
-                  {formatINR(liveBilling.balanceAmount)}
-                </strong>{' '}
-                baki paisa pending hai. Delivered mark hone par status aur final cost lock ho
-                jayenge (baad me sirf remaining payment add ki ja sakegi).
+                {confirmDeliveredMode === 'paid' ? (
+                  <>
+                    Confirm karein: Full payment{' '}
+                    <strong className="font-mono text-white">
+                      {formatINR(liveBilling.totalCost)}
+                    </strong>{' '}
+                    receive karke job ko <strong>Delivered</strong> mark karein? Iske baad status aur
+                    amounts lock ho jayenge.
+                  </>
+                ) : hasPendingBalance ? (
+                  <>
+                    Warning: Is job par abhi{' '}
+                    <strong className="font-mono text-white">
+                      {formatINR(liveBilling.balanceAmount)}
+                    </strong>{' '}
+                    baki paisa pending hai. Delivered mark hone par status aur final cost lock ho
+                    jayenge (baad me sirf remaining payment add ki ja sakegi).
+                  </>
+                ) : (
+                  <>
+                    Confirm karein: Job ko <strong>Delivered</strong> mark karein? Delivered mark
+                    hone par status, final cost aur repair details lock ho jayenge.
+                  </>
+                )}
               </span>
             </div>
-            {confirmPendingDelivered && (
+            {confirmDeliveredMode !== null && (
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <button
                   type="button"
                   disabled={saving}
-                  onClick={commitSave}
+                  onClick={confirmDeliveredMode === 'paid' ? commitMarkPaid : commitSave}
                   className="min-h-[40px] rounded-xl bg-amber-500 hover:bg-amber-400 px-4 text-xs font-semibold text-black transition cursor-pointer disabled:opacity-50"
                 >
-                  {saving ? 'Saving...' : 'Yes, Mark Delivered (Balance Pending)'}
+                  {saving
+                    ? 'Saving...'
+                    : confirmDeliveredMode === 'paid'
+                    ? 'Yes, Full Paid & Deliver'
+                    : hasPendingBalance
+                    ? 'Yes, Mark Delivered (Balance Pending)'
+                    : 'Yes, Mark Delivered'}
                 </button>
                 <button
                   type="button"
                   disabled={saving}
-                  onClick={() => setConfirmPendingDelivered(false)}
+                  onClick={() => setConfirmDeliveredMode(null)}
                   className="min-h-[40px] rounded-xl border border-white/15 px-4 text-xs text-[#d4d4dc] hover:text-white cursor-pointer"
                 >
                   Cancel

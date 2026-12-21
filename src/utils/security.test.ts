@@ -11,26 +11,33 @@ import {
   evaluateMonthlyJobLimit,
   evaluateProOfferPricing,
   evaluateRateLimit,
+  evaluateTrackRateLimit,
   extractLast10Digits,
+  filterKhataJobs,
   formatJobCode,
+  generateRandomJobCode,
   hasSuccessfulPaymentRecord,
   isConfirmDeletePhraseValid,
   isJobAnonymized,
   isJobLockedAfterDelivery,
+  isJobOverdue,
   isProPlanActive,
   isProPlanExpired,
   isValidEmail,
   isValidIndianPhone,
   isValidJobCode,
+  maskPhoneNumber,
   normalizePhone,
   recordFailedAttempt,
+  recordTrackFailedAttempt,
   sanitizeText,
+  validateAdvanceWithinTotal,
   validateCreateJobInput,
   validateDeliveredPaymentAddition,
   validateUploadMetadata,
   verifyImageMagicBytes,
 } from './security';
-import type { JobCard } from '../types/domain';
+import type { JobCard, RateLimitState } from '../types/domain';
 
 test('billing recalculates balance authoritatively and blocks negative drift', () => {
   const estOnly = calculateJobBilling(1200, 400, null);
@@ -479,4 +486,148 @@ test('Delivered job lock and DPDP customer-data anonymisation preserve proof saf
   );
 });
 
+test('Phase 1 random Job IDs exclude 0/O/1/I, stay non-sequential, and keep legacy IDs valid', () => {
+  const id1 = generateRandomJobCode();
+  const id2 = generateRandomJobCode();
 
+  assert.notEqual(id1, id2);
+  assert.match(id1, /^JOB-[2-9A-HJ-NP-Z]{6}$/);
+  assert.match(id2, /^JOB-[2-9A-HJ-NP-Z]{6}$/);
+  assert.equal(isValidJobCode(id1), true);
+  assert.equal(isValidJobCode(id2), true);
+
+  // Batch check: none contain confusing 0, O, 1, or I
+  const seen = new Set<string>();
+  for (let i = 0; i < 100; i += 1) {
+    const code = generateRandomJobCode();
+    assert.equal(/[01OI]/.test(code.slice(4)), false);
+    assert.equal(isValidJobCode(code), true);
+    seen.add(code);
+  }
+  assert.ok(seen.size >= 99);
+
+  // Legacy sequential IDs remain valid for existing jobs
+  assert.equal(isValidJobCode('JOB-1001'), true);
+  assert.equal(isValidJobCode('job-1042'), true);
+  assert.equal(isValidJobCode('JOB-00123O'), false);
+  assert.equal(isValidJobCode('JOB-1I0O23'), false);
+});
+
+test('Phase 1 phone masking, advance cap, overdue detection, Khata filter, and WhatsApp message', () => {
+  assert.equal(maskPhoneNumber('9876543210'), '******3210');
+  assert.equal(maskPhoneNumber('+91 98765-43210'), '******3210');
+
+  // Create rejects advance > estimated cost
+  const overAdvance = validateCreateJobInput({
+    customerName: 'Amit Sharma',
+    customerPhone: '9876543210',
+    itemType: 'Motor',
+    problem: 'Coil burnt',
+    estimatedCost: 500,
+    advancePaid: 600,
+    deliveryDate: '2026-12-25',
+    dpdpConsent: true,
+  });
+  assert.equal(overAdvance.ok, false);
+
+  // Update cap validation rejects advance > finalCost
+  assert.equal(
+    validateAdvanceWithinTotal({ estimatedCost: 1000, finalCost: 800, advancePaid: 900 }).ok,
+    false,
+  );
+  assert.equal(
+    validateAdvanceWithinTotal({ estimatedCost: 1000, finalCost: 800, advancePaid: 800 }).ok,
+    true,
+  );
+
+  // Overdue check
+  assert.equal(
+    isJobOverdue({ deliveryDate: '2026-12-19', status: 'Pending', customerDataDeletedAt: null }, '2026-12-21'),
+    true,
+  );
+  assert.equal(
+    isJobOverdue({ deliveryDate: '2026-12-19', status: 'Delivered', customerDataDeletedAt: null }, '2026-12-21'),
+    false,
+  );
+  assert.equal(
+    isJobOverdue({ deliveryDate: '2026-12-21', status: 'Ready', customerDataDeletedAt: null }, '2026-12-21'),
+    false,
+  );
+  assert.equal(
+    isJobOverdue(
+      { deliveryDate: '2026-12-19', status: 'Pending', customerDataDeletedAt: '2026-12-20T00:00:00Z' },
+      '2026-12-21',
+    ),
+    false,
+  );
+
+  // Khata excludes zero balance jobs
+  const baseJob: JobCard = {
+    id: 'j1',
+    shopId: 's1',
+    jobCode: 'JOB-8X4K2P',
+    customerName: 'Sunil Verma',
+    customerPhone: '9876543210',
+    itemType: 'Bike',
+    itemModel: 'Splendor',
+    problem: 'Clutch plate',
+    photoDataUrl: null,
+    photoFilename: null,
+    estimatedCost: 1000,
+    advancePaid: 400,
+    finalCost: 1000,
+    balanceAmount: 600,
+    status: 'Ready',
+    deliveryDate: '2026-12-20',
+    dpdpConsent: true,
+    dpdpConsentAt: '2026-12-19T00:00:00Z',
+    customerDataDeletedAt: null,
+    notes: '',
+    createdAt: '2026-12-19T00:00:00Z',
+    updatedAt: '2026-12-19T00:00:00Z',
+  };
+  const paidJob: JobCard = {
+    ...baseJob,
+    id: 'j2',
+    jobCode: 'JOB-9K3M7Q',
+    advancePaid: 1000,
+    balanceAmount: 0,
+  };
+  const khata = filterKhataJobs([baseJob, paidJob]);
+  assert.equal(khata.length, 1);
+  assert.equal(khata[0].job.jobCode, 'JOB-8X4K2P');
+
+  const waText = decodeURIComponent(buildWhatsAppUrl(baseJob, 'Verma Garage', 'status'));
+  assert.ok(waText.includes('Sunil Verma'));
+  assert.ok(waText.includes('JOB-8X4K2P'));
+  assert.ok(waText.includes('Ready'));
+  assert.ok(waText.includes('ready'));
+  assert.ok(waText.includes('600'));
+});
+
+test('Phase 1 tracking rate limiter blocks after 10 wrong attempts in 15 minutes and unlocks after 15 minutes', () => {
+  let state: RateLimitState = { attempts: 0, lockedUntil: null, attemptTimestamps: [] };
+  const t0 = 10_000_000;
+
+  for (let i = 0; i < 9; i += 1) {
+    state = recordTrackFailedAttempt(state, t0 + i * 1000);
+    const res = evaluateTrackRateLimit(state, t0 + i * 1000);
+    assert.equal(res.allowed, true);
+    assert.equal(res.attemptsLeft, 9 - i);
+  }
+
+  // 10th wrong attempt triggers 15-minute block
+  state = recordTrackFailedAttempt(state, t0 + 10_000);
+  const blocked = evaluateTrackRateLimit(state, t0 + 11_000);
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.attemptsLeft, 0);
+  assert.ok(blocked.remainingLockMs > 14 * 60 * 1000);
+
+  // Still blocked at 14 min
+  assert.equal(evaluateTrackRateLimit(state, t0 + 10_000 + 14 * 60 * 1000).allowed, false);
+
+  // Unlocked after 15 min
+  const unlocked = evaluateTrackRateLimit(state, t0 + 10_000 + 15 * 60 * 1000 + 1);
+  assert.equal(unlocked.allowed, true);
+  assert.equal(unlocked.attemptsLeft, 10);
+});

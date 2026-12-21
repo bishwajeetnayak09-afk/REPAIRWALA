@@ -47,6 +47,8 @@ export interface JobCard {
   id: string;
   shopId: string;
   jobCode: string;
+  /** Optional owner-only internal serial number (never exposed on customer tracking or bills) */
+  serialNo?: number | null;
   customerName: string;
   customerPhone: string;
   itemType: ItemCategory;
@@ -72,6 +74,7 @@ export interface JobCard {
 export interface PublicTrackingResult {
   jobCode: string;
   shopName: string;
+  maskedPhone?: string | null;
   itemType: ItemCategory | null;
   itemModel: string;
   problem?: string | null;
@@ -104,6 +107,7 @@ export interface CreateJobInput {
 export interface RateLimitState {
   attempts: number;
   lockedUntil: number | null;
+  attemptTimestamps?: number[];
 }
 
 export interface WaitlistEntry {

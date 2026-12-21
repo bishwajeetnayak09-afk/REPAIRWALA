@@ -38,7 +38,8 @@ create policy "Owners can update their own shop"
 create table if not exists public.jobs (
   id uuid primary key default gen_random_uuid(),
   shop_id uuid not null references public.shops(id) on delete cascade,
-  job_no text not null check (job_no ~ '^JOB-[0-9]{4,}$'),
+  job_no text not null check (job_no ~ '^JOB-([0-9]{4,}|[2-9A-HJ-NP-Z]{6,10})$'),
+  serial_no integer,
   customer_name text,
   customer_phone text,
   photo_path text,
@@ -48,6 +49,8 @@ create table if not exists public.jobs (
   estimate numeric(10,2) not null default 0 check (estimate >= 0 and estimate <= 1000000),
   final_amount numeric(10,2) check (final_amount is null or (final_amount >= 0 and final_amount <= 1000000)),
   paid_amount numeric(10,2) not null default 0 check (paid_amount >= 0 and paid_amount <= 1000000),
+  delivery_date date,
+  notes text not null default '',
   customer_data_deleted_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -62,14 +65,43 @@ create table if not exists public.jobs (
   )
 );
 
+-- Safe additive columns for existing deployments
+alter table public.jobs
+  add column if not exists serial_no integer,
+  add column if not exists delivery_date date,
+  add column if not exists notes text not null default '',
+  add column if not exists photo_path text,
+  add column if not exists customer_data_deleted_at timestamptz;
+
 create index if not exists idx_jobs_shop_id on public.jobs(shop_id);
 create index if not exists idx_jobs_tracking on public.jobs(job_no, customer_phone);
+create unique index if not exists idx_jobs_job_no_unique on public.jobs (upper(job_no));
+create unique index if not exists idx_jobs_shop_serial_unique on public.jobs (shop_id, serial_no);
 create index if not exists idx_jobs_status on public.jobs(shop_id, status);
 
 alter table public.jobs enable row level security;
+revoke all on table public.jobs from anon, authenticated, public;
+grant select, insert, update on table public.jobs to authenticated;
 
+-- Drop every existing policy on public.jobs (prevents stale permissive or anon/public policies)
+do $$
+declare
+  p record;
+begin
+  for p in
+    select policyname
+    from pg_policies
+    where schemaname = 'public' and tablename = 'jobs'
+  loop
+    execute format('drop policy if exists %I on public.jobs', p.policyname);
+  end loop;
+end;
+$$;
+
+-- Owner-only policies (no anon/public access; no row-level DELETE policy — see migration report)
 create policy "Owners read own jobs"
   on public.jobs for select
+  to authenticated
   using (
     exists (
       select 1 from public.shops s
@@ -79,6 +111,7 @@ create policy "Owners read own jobs"
 
 create policy "Owners insert own jobs"
   on public.jobs for insert
+  to authenticated
   with check (
     exists (
       select 1 from public.shops s
@@ -88,6 +121,7 @@ create policy "Owners insert own jobs"
 
 create policy "Owners update own jobs"
   on public.jobs for update
+  to authenticated
   using (
     exists (
       select 1 from public.shops s
@@ -101,8 +135,52 @@ create policy "Owners update own jobs"
     )
   );
 
+-- Concurrency-safe per-shop internal serial_no on insert (separate from random customer-facing job_no)
+-- Uses a transaction-scoped advisory lock per shop_id so simultaneous inserts cannot collide on serial_no.
+-- Also rejects advance/paid_amount exceeding effective total (final_amount or estimate).
+create or replace function public.prepare_new_job()
+returns trigger
+language plpgsql
+as $$
+declare
+  v_amount_cap numeric;
+begin
+  perform pg_advisory_xact_lock(hashtextextended(new.shop_id::text, 0));
+
+  if new.serial_no is null then
+    select coalesce(max(j.serial_no), 0) + 1 into new.serial_no
+    from public.jobs j
+    where j.shop_id = new.shop_id;
+  end if;
+
+  if new.estimate is not null and new.estimate < 0 then
+    raise exception 'estimate cannot be negative.';
+  end if;
+  if new.final_amount is not null and new.final_amount < 0 then
+    raise exception 'final_amount cannot be negative.';
+  end if;
+  if new.paid_amount is not null and new.paid_amount < 0 then
+    raise exception 'paid_amount cannot be negative.';
+  end if;
+
+  v_amount_cap := coalesce(new.final_amount, new.estimate);
+  if new.paid_amount > v_amount_cap then
+    raise exception 'paid_amount cannot exceed total cost.';
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_prepare_new_job on public.jobs;
+create trigger trg_prepare_new_job
+  before insert on public.jobs
+  for each row
+  execute function public.prepare_new_job();
+
 -- Enforce Delivered job lock (allowing only remaining paid_amount increases),
--- restrict DPDP anonymisation to Delivered/Cancelled, and lock anonymised rows permanently
+-- block paid_amount > total cost, restrict DPDP anonymisation to Delivered/Cancelled,
+-- and lock anonymised rows permanently
 create or replace function public.enforce_job_record_safety()
 returns trigger
 language plpgsql
@@ -113,6 +191,25 @@ declare
   v_amount_cap numeric;
 begin
   new.updated_at := now();
+
+  -- 0. Immutable columns can never be modified
+  if new.job_no is distinct from old.job_no
+     or new.serial_no is distinct from old.serial_no
+     or new.shop_id is distinct from old.shop_id
+     or new.created_at is distinct from old.created_at then
+    raise exception 'Immutable columns (job_no, serial_no, shop_id, created_at) cannot be modified.';
+  end if;
+
+  -- 0b. Block negative amounts on update (null stays allowed where schema permits)
+  if new.estimate is not null and new.estimate < 0 then
+    raise exception 'estimate cannot be negative.';
+  end if;
+  if new.final_amount is not null and new.final_amount < 0 then
+    raise exception 'final_amount cannot be negative.';
+  end if;
+  if new.paid_amount is not null and new.paid_amount < 0 then
+    raise exception 'paid_amount cannot be negative.';
+  end if;
 
   -- 1. After customer data is deleted, the ENTIRE job record is read-only (only updated_at may change)
   if old.customer_data_deleted_at is not null then
@@ -161,6 +258,12 @@ begin
     return new;
   end if;
 
+  -- 4. Active jobs: paid_amount may never exceed effective total (final_amount or estimate)
+  v_amount_cap := coalesce(new.final_amount, new.estimate);
+  if new.paid_amount is not null and new.paid_amount > v_amount_cap then
+    raise exception 'paid_amount cannot exceed total cost.';
+  end if;
+
   return new;
 end;
 $$;
@@ -171,21 +274,22 @@ create trigger trg_enforce_job_record_safety
   for each row
   execute function public.enforce_job_record_safety();
 
--- 3. Secure Public Tracking RPC: matches phone by last 10 digits (+91, 91, 0 prefixes);
---    anonymised jobs return only job_no, shop_name, status, customer_data_deleted_at
+-- 3. Secure Public Tracking RPC (Read-Only, Limited Fields Only, NEVER bypasses phone check):
+--    - Requires exact Job ID AND matching last 10 numeric digits of customer_phone (+91, 91, 0 prefixes all work).
+--    - Jobs with customer_data_deleted_at set have customer_phone cleared, so they ALWAYS return 0 rows ("Job not found")
+--      without a matching mobile number.
+--    - Returns ONLY job_no, shop_name, status, problem, delivery_date, balance, masked_phone, updated_at.
+--      (NO estimate, final_amount, paid_amount, customer_name, raw customer_phone, notes, serial_no, or profit)
 drop function if exists public.track_job(text, text);
 create or replace function public.track_job(p_job_code text, p_phone text default '')
 returns table (
   job_no text,
   shop_name text,
-  item text,
-  problem text,
   status text,
-  estimate numeric,
-  final_amount numeric,
-  paid_amount numeric,
-  customer_data_deleted_at timestamptz,
-  created_at timestamptz,
+  problem text,
+  delivery_date date,
+  balance numeric,
+  masked_phone text,
   updated_at timestamptz
 )
 language sql
@@ -195,28 +299,20 @@ as $$
   select
     j.job_no,
     s.shop_name,
-    case when j.customer_data_deleted_at is null then j.item else null end as item,
-    case when j.customer_data_deleted_at is null then j.problem else null end as problem,
     j.status,
-    case when j.customer_data_deleted_at is null then j.estimate else null end as estimate,
-    case when j.customer_data_deleted_at is null then j.final_amount else null end as final_amount,
-    case when j.customer_data_deleted_at is null then j.paid_amount else null end as paid_amount,
-    j.customer_data_deleted_at,
-    case when j.customer_data_deleted_at is null then j.created_at else null end as created_at,
-    case when j.customer_data_deleted_at is null then j.updated_at else null end as updated_at
+    j.problem,
+    j.delivery_date,
+    greatest(0, coalesce(j.final_amount, j.estimate, 0) - coalesce(j.paid_amount, 0)) as balance,
+    '******' || right(regexp_replace(coalesce(j.customer_phone, ''), '[^0-9]', '', 'g'), 4) as masked_phone,
+    j.updated_at
   from public.jobs j
   join public.shops s on s.id = j.shop_id
   where upper(j.job_no) = upper(trim(p_job_code))
-    and (
-      (
-        j.customer_data_deleted_at is null
-        and char_length(right(regexp_replace(coalesce(p_phone, ''), '[^0-9]', '', 'g'), 10)) = 10
-        and right(regexp_replace(coalesce(j.customer_phone, ''), '[^0-9]', '', 'g'), 10)
-            = right(regexp_replace(coalesce(p_phone, ''), '[^0-9]', '', 'g'), 10)
-      )
-      or
-      (j.customer_data_deleted_at is not null)
-    )
+    and j.customer_data_deleted_at is null
+    and j.customer_phone is not null
+    and char_length(right(regexp_replace(coalesce(p_phone, ''), '[^0-9]', '', 'g'), 10)) = 10
+    and right(regexp_replace(j.customer_phone, '[^0-9]', '', 'g'), 10)
+        = right(regexp_replace(coalesce(p_phone, ''), '[^0-9]', '', 'g'), 10)
   limit 1;
 $$;
 

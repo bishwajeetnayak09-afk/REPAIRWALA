@@ -30,18 +30,23 @@ import {
   canMutateJobUpdate,
   countJobsInCalendarMonth,
   evaluateRateLimit,
+  evaluateTrackRateLimit,
   extractLast10Digits,
-  formatJobCode,
+  generateRandomJobCode,
   isConfirmDeletePhraseValid,
   isProPlanActive,
   isValidCategory,
   isValidEmail,
   isValidIndianPhone,
   isValidJobCode,
+  maskPhoneNumber,
+  MAX_TRACK_ATTEMPTS,
   normalizePhone,
   recordFailedAttempt,
+  recordTrackFailedAttempt,
   roundMoney,
   sanitizeText,
+  validateAdvanceWithinTotal,
   validateCreateJobInput,
   validateDeliveredPaymentAddition,
   validateMoneyAmount,
@@ -76,10 +81,21 @@ export function clearLegacyDummyStorage(): void {
   }
 }
 
-function readRateLimit(bucket: 'auth' | 'track'): RateLimitState {
-  if (typeof window === 'undefined') return { attempts: 0, lockedUntil: null };
+function getRateLimitStorage(bucket: 'auth' | 'track'): Storage | null {
+  if (typeof window === 'undefined') return null;
   try {
-    const raw = window.sessionStorage.getItem(`${RATE_LIMIT_PREFIX}${bucket}`);
+    // Track bucket uses localStorage so refresh/new tab doesn't trivially reset frontend lockout
+    return bucket === 'track' ? window.localStorage : window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+function readRateLimit(bucket: 'auth' | 'track'): RateLimitState {
+  const storage = getRateLimitStorage(bucket);
+  if (!storage) return { attempts: 0, lockedUntil: null };
+  try {
+    const raw = storage.getItem(`${RATE_LIMIT_PREFIX}${bucket}`);
     if (!raw) return { attempts: 0, lockedUntil: null };
     return JSON.parse(raw) as RateLimitState;
   } catch {
@@ -88,28 +104,37 @@ function readRateLimit(bucket: 'auth' | 'track'): RateLimitState {
 }
 
 function writeRateLimit(bucket: 'auth' | 'track', state: RateLimitState): void {
-  if (typeof window === 'undefined') return;
+  const storage = getRateLimitStorage(bucket);
+  if (!storage) return;
   try {
-    window.sessionStorage.setItem(`${RATE_LIMIT_PREFIX}${bucket}`, JSON.stringify(state));
+    storage.setItem(`${RATE_LIMIT_PREFIX}${bucket}`, JSON.stringify(state));
   } catch {
     // Ignore storage access errors
   }
 }
 
 export function getRateLimitStatus(bucket: 'auth' | 'track') {
-  return evaluateRateLimit(readRateLimit(bucket), Date.now());
+  const state = readRateLimit(bucket);
+  return bucket === 'track'
+    ? evaluateTrackRateLimit(state, Date.now())
+    : evaluateRateLimit(state, Date.now());
 }
 
 function bumpRateLimit(bucket: 'auth' | 'track'): RateLimitState {
-  const next = recordFailedAttempt(readRateLimit(bucket), Date.now());
+  const current = readRateLimit(bucket);
+  const next =
+    bucket === 'track'
+      ? recordTrackFailedAttempt(current, Date.now())
+      : recordFailedAttempt(current, Date.now());
   writeRateLimit(bucket, next);
   return next;
 }
 
 function resetRateLimit(bucket: 'auth' | 'track'): void {
-  if (typeof window === 'undefined') return;
+  const storage = getRateLimitStorage(bucket);
+  if (!storage) return;
   try {
-    window.sessionStorage.removeItem(`${RATE_LIMIT_PREFIX}${bucket}`);
+    storage.removeItem(`${RATE_LIMIT_PREFIX}${bucket}`);
   } catch {
     // Ignore
   }
@@ -223,10 +248,17 @@ function mapJobRow(row: Record<string, unknown>): JobCard {
       : null;
   const isDeleted = Boolean(customerDataDeletedAt);
 
+  const rawSerial = row.serial_no;
+  const serialNo =
+    rawSerial !== null && rawSerial !== undefined && Number.isFinite(Number(rawSerial))
+      ? Math.floor(Number(rawSerial))
+      : null;
+
   return {
     id: String(row.id ?? ''),
     shopId: String(row.shop_id ?? ''),
     jobCode: String(row.job_no ?? row.job_code ?? ''),
+    serialNo,
     customerName: isDeleted || row.customer_name == null ? '' : String(row.customer_name),
     customerPhone:
       isDeleted || row.customer_phone == null ? '' : normalizePhone(String(row.customer_phone)),
@@ -252,14 +284,14 @@ function mapJobRow(row: Record<string, unknown>): JobCard {
   };
 }
 
-/** Generate next sequential JOB-1001, JOB-1002... based on existing jobs count for the shop */
+/** Generates a unique random unguessable Job ID (e.g. JOB-8X4K2P), avoiding existing in-memory codes */
 export function computeNextJobNo(existingJobs: readonly Pick<JobCard, 'jobCode'>[]): string {
-  const fromCount = 1001 + existingJobs.length;
-  const maxExisting = existingJobs.reduce((max, j) => {
-    const match = j.jobCode.match(/(\d+)$/);
-    return match ? Math.max(max, Number(match[1])) : max;
-  }, 1000);
-  return formatJobCode(Math.max(fromCount, maxExisting + 1));
+  const taken = new Set(existingJobs.map((j) => j.jobCode.trim().toUpperCase()));
+  for (let i = 0; i < 20; i += 1) {
+    const candidate = generateRandomJobCode();
+    if (!taken.has(candidate)) return candidate;
+  }
+  return generateRandomJobCode(8);
 }
 
 export async function getAuthUser(): Promise<AuthUser | null> {
@@ -590,14 +622,23 @@ export async function createJobCard(
   }
 
   const clean = validation.sanitized;
-  const jobNo = computeNextJobNo(existingJobs);
-  const seqMatch = jobNo.match(/(\d+)$/);
-  const nextSeq = seqMatch ? Number(seqMatch[1]) + 1 : 1001 + existingJobs.length + 1;
   const itemText = serializeItem(clean.itemType, clean.itemModel);
+  const takenCodes = new Set(existingJobs.map((j) => j.jobCode.trim().toUpperCase()));
 
-  const { data, error } = await supabase
-    .from('jobs')
-    .insert({
+  let insertedRow: Record<string, unknown> | null = null;
+  let lastError: { code?: string; message?: string } | null = null;
+
+  // Retry random Job ID generation if the DB reports a unique constraint conflict (23505)
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    let jobNo = generateRandomJobCode();
+    let guard = 0;
+    while (takenCodes.has(jobNo) && guard < 10) {
+      jobNo = generateRandomJobCode();
+      guard += 1;
+    }
+    takenCodes.add(jobNo);
+
+    const fullPayload = {
       shop_id: shop.id,
       job_no: jobNo,
       customer_name: clean.customerName,
@@ -608,18 +649,41 @@ export async function createJobCard(
       estimate: clean.estimatedCost,
       final_amount: null,
       paid_amount: clean.advancePaid,
-    })
-    .select('*')
-    .single();
+      delivery_date: clean.deliveryDate,
+      notes: clean.notes ?? '',
+    };
 
-  if (error || !data) {
+    let insertRes = await supabase.from('jobs').insert(fullPayload).select('*').single();
+
+    // Graceful fallback if live DB table has not yet added delivery_date / notes columns
+    if (
+      insertRes.error &&
+      /(delivery_date|notes)/i.test(insertRes.error.message || '')
+    ) {
+      const { delivery_date: _d, notes: _n, ...legacyPayload } = fullPayload;
+      insertRes = await supabase.from('jobs').insert(legacyPayload).select('*').single();
+    }
+
+    if (!insertRes.error && insertRes.data) {
+      insertedRow = insertRes.data as Record<string, unknown>;
+      lastError = null;
+      break;
+    }
+
+    lastError = insertRes.error;
+    if (insertRes.error?.code !== '23505') {
+      break;
+    }
+  }
+
+  if (!insertedRow) {
     return {
       ok: false,
-      error: error?.message ?? 'Job card save nahi ho paya. Dobara try karo.',
+      error: lastError?.message ?? 'Job card save nahi ho paya. Dobara try karo.',
     };
   }
 
-  const mapped = mapJobRow(data as Record<string, unknown>);
+  const mapped = mapJobRow(insertedRow);
   return {
     ok: true,
     job: {
@@ -627,7 +691,7 @@ export async function createJobCard(
       deliveryDate: mapped.deliveryDate || clean.deliveryDate,
       notes: mapped.notes || (clean.notes ?? ''),
     },
-    nextJobNumber: nextSeq,
+    nextJobNumber: existingJobs.length + 2,
   };
 }
 
@@ -648,7 +712,7 @@ export async function updateJobDetails(
   // Enforce Delivered lock & read-only lock after customer data deletion before attempting any update
   const { data: existingRow, error: existingError } = await supabase
     .from('jobs')
-    .select('id, status, customer_data_deleted_at')
+    .select('id, status, estimate, final_amount, paid_amount, customer_data_deleted_at')
     .eq('id', jobId)
     .eq('shop_id', shopId)
     .maybeSingle();
@@ -680,6 +744,30 @@ export async function updateJobDetails(
     if (!check.ok) return check;
   }
 
+  const existingEst = Number(rowObj.estimate ?? 0);
+  const existingFinal =
+    rowObj.final_amount !== null &&
+    rowObj.final_amount !== undefined &&
+    rowObj.final_amount !== '' &&
+    Number.isFinite(Number(rowObj.final_amount))
+      ? Number(rowObj.final_amount)
+      : null;
+  const existingPaid = Number(rowObj.paid_amount ?? 0);
+
+  const effectiveFinal =
+    updates.finalCost !== undefined ? updates.finalCost : existingFinal;
+  const effectivePaid =
+    updates.advancePaid !== undefined ? updates.advancePaid : existingPaid;
+
+  const capCheck = validateAdvanceWithinTotal({
+    estimatedCost: existingEst,
+    finalCost: effectiveFinal,
+    advancePaid: effectivePaid,
+  });
+  if (!capCheck.ok) {
+    return capCheck;
+  }
+
   const payload: Record<string, unknown> = {};
   if (updates.status) payload.status = updates.status;
   if (updates.finalCost !== undefined) {
@@ -688,8 +776,14 @@ export async function updateJobDetails(
   if (updates.advancePaid !== undefined) {
     payload.paid_amount = roundMoney(updates.advancePaid);
   }
+  if (updates.notes !== undefined) {
+    payload.notes = sanitizeText(updates.notes, 400);
+  }
+  if (updates.deliveryDate !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(updates.deliveryDate)) {
+    payload.delivery_date = updates.deliveryDate;
+  }
 
-  const { data, error } = await supabase
+  let updateRes = await supabase
     .from('jobs')
     .update(payload)
     .eq('id', jobId)
@@ -699,10 +793,24 @@ export async function updateJobDetails(
     .select('*')
     .maybeSingle();
 
-  if (error) {
-    return { ok: false, error: error.message || 'Job update nahi ho paya.' };
+  // Graceful fallback if live DB table does not have delivery_date / notes columns yet
+  if (updateRes.error && /(delivery_date|notes)/i.test(updateRes.error.message || '')) {
+    const { delivery_date: _d, notes: _n, ...legacyPayload } = payload;
+    updateRes = await supabase
+      .from('jobs')
+      .update(legacyPayload)
+      .eq('id', jobId)
+      .eq('shop_id', shopId)
+      .neq('status', 'Delivered')
+      .is('customer_data_deleted_at', null)
+      .select('*')
+      .maybeSingle();
   }
-  if (!data) {
+
+  if (updateRes.error) {
+    return { ok: false, error: updateRes.error.message || 'Job update nahi ho paya.' };
+  }
+  if (!updateRes.data) {
     return {
       ok: false,
       error:
@@ -710,7 +818,7 @@ export async function updateJobDetails(
     };
   }
 
-  const mapped = mapJobRow(data as Record<string, unknown>);
+  const mapped = mapJobRow(updateRes.data as Record<string, unknown>);
   return {
     ok: true,
     job: {
@@ -966,10 +1074,11 @@ export async function deleteJobCard(
 }
 
 /**
- * IDOR-Safe Public Tracking:
+ * IDOR-Safe Public Tracking (Read-Only, No OTP):
  * - Active jobs STRICTLY require BOTH exact Job ID AND matching 10-digit Indian phone number.
- * - Anonymised jobs (customer_data_deleted_at is set) have zero PII and can be verified by Job ID.
- * Executed via Supabase RPC `track_job` so public visitors can never list other customers' jobs.
+ * - Returns only limited fields (jobCode, shopName, maskedPhone, status, problem, deliveryDate, balanceAmount).
+ * - Wrong ID or wrong mobile returns ONLY the generic error "Job not found".
+ * - Frontend-only rate limit: 10 wrong attempts in 15 minutes -> 15-minute temporary block.
  */
 export async function trackJobPublic(
   rawJobCode: string,
@@ -983,7 +1092,7 @@ export async function trackJobPublic(
     const mins = Math.max(1, Math.ceil(rl.remainingLockMs / 60000));
     return {
       ok: false,
-      error: `Security lockout: 5 galat tracking search ke baad ${mins} minute baad try karein.`,
+      error: `Too many failed attempts. Try again in ${mins} minute${mins === 1 ? '' : 's'}.`,
     };
   }
 
@@ -993,14 +1102,13 @@ export async function trackJobPublic(
 
   if (!isValidJobCode(jobCode) || (hasPhoneInput && !isValidIndianPhone(phone))) {
     const next = bumpRateLimit('track');
-    const left = Math.max(0, 5 - next.attempts);
-    return {
-      ok: false,
-      error:
-        left > 0
-          ? `Valid Job ID (jaise JOB-1001) aur sahi 10-digit phone number daalo. (${left} attempt bache)`
-          : '5 galat koshish ke baad tracking search 5 minute ke liye lock ho gaya.',
-    };
+    if (next.lockedUntil && next.lockedUntil > Date.now()) {
+      return {
+        ok: false,
+        error: `Too many failed attempts (${MAX_TRACK_ATTEMPTS} in 15 min). Try again in 15 minutes.`,
+      };
+    }
+    return { ok: false, error: 'Job not found' };
   }
 
   const { data, error } = await supabase.rpc('track_job', {
@@ -1018,29 +1126,25 @@ export async function trackJobPublic(
       };
     }
     const next = bumpRateLimit('track');
-    const left = Math.max(0, 5 - next.attempts);
-    return {
-      ok: false,
-      error:
-        left > 0
-          ? `Job ID ya mobile number match nahi hua. (${left} attempt bache)`
-          : '5 galat koshish ke baad tracking search 5 minute ke liye lock ho gaya.',
-    };
+    if (next.lockedUntil && next.lockedUntil > Date.now()) {
+      return {
+        ok: false,
+        error: `Too many failed attempts (${MAX_TRACK_ATTEMPTS} in 15 min). Try again in 15 minutes.`,
+      };
+    }
+    return { ok: false, error: 'Job not found' };
   }
 
   const row = (Array.isArray(data) ? data[0] : data) as Record<string, unknown> | undefined;
   if (!row) {
     const next = bumpRateLimit('track');
-    const left = Math.max(0, 5 - next.attempts);
-    return {
-      ok: false,
-      error:
-        left > 0
-          ? hasPhoneInput
-            ? `Job ID ya mobile number match nahi hua. (${left} attempt bache)`
-            : `Active job dekhne ke liye registered 10-digit mobile number bhi daalo (ya sahi anonymised Job ID check karein). (${left} attempt bache)`
-          : '5 galat koshish ke baad tracking search 5 minute ke liye lock ho gaya.',
-    };
+    if (next.lockedUntil && next.lockedUntil > Date.now()) {
+      return {
+        ok: false,
+        error: `Too many failed attempts (${MAX_TRACK_ATTEMPTS} in 15 min). Try again in 15 minutes.`,
+      };
+    }
+    return { ok: false, error: 'Job not found' };
   }
 
   resetRateLimit('track');
@@ -1050,13 +1154,14 @@ export async function trackJobPublic(
       ? row.customer_data_deleted_at
       : null;
 
-  // For anonymised jobs, return ONLY job_no, shop_name, status, and customer_data_deleted_at (all other fields null)
+  // For anonymised jobs, return ONLY job_no, shop_name, status, and customer_data_deleted_at
   if (customerDataDeletedAt) {
     return {
       ok: true,
       result: {
         jobCode: String(row.job_no ?? row.job_code ?? jobCode),
         shopName: String(row.shop_name ?? '').trim() || 'Repair Shop',
+        maskedPhone: null,
         itemType: null,
         itemModel: '',
         problem: null,
@@ -1073,39 +1178,51 @@ export async function trackJobPublic(
     };
   }
 
-  const estimateNum = Number(row.estimate ?? row.estimated_cost ?? 0);
-  const paidNum = Number(row.paid_amount ?? row.advance_paid ?? 0);
-  const rawFinal = row.final_amount !== undefined ? row.final_amount : row.final_cost;
-  const finalNum =
-    rawFinal !== null && rawFinal !== undefined && rawFinal !== '' && Number.isFinite(Number(rawFinal))
-      ? Number(rawFinal)
-      : null;
+  // Prefer server-computed balance from updated track_job RPC; fallback safely if legacy RPC is live
+  const hasServerBalance =
+    row.balance !== undefined && row.balance !== null && Number.isFinite(Number(row.balance));
+  const fallbackBilling = calculateJobBilling(
+    Number(row.estimate ?? row.estimated_cost ?? 0),
+    Number(row.paid_amount ?? row.advance_paid ?? 0),
+    row.final_amount !== null && row.final_amount !== undefined && row.final_amount !== ''
+      ? Number(row.final_amount)
+      : null,
+  );
+  const balanceAmount = hasServerBalance
+    ? Math.max(0, roundMoney(Number(row.balance)))
+    : fallbackBilling.balanceAmount;
 
-  const billing = calculateJobBilling(estimateNum, paidNum, finalNum);
-  const { itemType, itemModel } = parseItem(row.item ?? row.item_type);
+  const maskedPhone =
+    typeof row.masked_phone === 'string' && row.masked_phone.trim()
+      ? row.masked_phone.trim()
+      : hasPhoneInput
+      ? maskPhoneNumber(phone)
+      : null;
 
   return {
     ok: true,
     result: {
       jobCode: String(row.job_no ?? row.job_code ?? jobCode),
       shopName: String(row.shop_name ?? '').trim() || 'Repair Shop',
-      itemType,
-      itemModel,
+      maskedPhone,
+      itemType: null,
+      itemModel: '',
       problem: typeof row.problem === 'string' ? row.problem : '',
       status: normalizeStatus(row.status),
       deliveryDate: typeof row.delivery_date === 'string' ? row.delivery_date : '',
-      estimatedCost: Number.isFinite(estimateNum) ? estimateNum : 0,
-      finalCost: finalNum,
-      advancePaid: billing.advancePaid,
-      balanceAmount: billing.balanceAmount,
+      // Never expose raw cost/expense/estimate/profit on customer tracking view
+      estimatedCost: null,
+      finalCost: null,
+      advancePaid: null,
+      balanceAmount,
       customerDataDeletedAt: null,
-      createdAt: typeof row.created_at === 'string' ? row.created_at : undefined,
+      createdAt: null,
       updatedAt:
         typeof row.updated_at === 'string'
           ? row.updated_at
           : typeof row.created_at === 'string'
           ? row.created_at
-          : new Date().toISOString(),
+          : null,
     },
   };
 }

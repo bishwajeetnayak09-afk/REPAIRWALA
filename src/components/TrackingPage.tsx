@@ -74,8 +74,9 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({ onNavigate }) => {
             Apne kaam ka live status dekhein
           </h1>
           <p className="mt-3 text-sm sm:text-base text-[#a1a1b0]">
-            Login ki zaroorat nahi. Apna <strong className="text-white">Job ID</strong> (jaise JOB-1001) aur wahi{' '}
-            <strong className="text-white">10-digit mobile number</strong> daalo jo dukaan me diya tha.
+            Login ki zaroorat nahi. Apna <strong className="text-white">Job ID</strong> (jaise{' '}
+            JOB-8X4K2P) aur registered <strong className="text-white">10-digit mobile number</strong>{' '}
+            daalo.
           </p>
         </div>
 
@@ -106,7 +107,7 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({ onNavigate }) => {
                   required
                   value={jobCode}
                   onChange={(e) => setJobCode(e.target.value.toUpperCase())}
-                  placeholder="JOB-1001"
+                  placeholder="JOB-8X4K2P"
                   disabled={lockSeconds > 0}
                   className="w-full min-h-[48px] rounded-2xl border border-white/15 bg-black/50 px-4 font-mono text-sm text-white placeholder:text-[#6e6e7d] focus:border-violet-400 focus:outline-none disabled:opacity-50"
                 />
@@ -148,7 +149,8 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({ onNavigate }) => {
           <p className="mt-4 flex items-center gap-2 text-xs text-[#8f8fa0]">
             <Lock className="h-3.5 w-3.5 shrink-0 text-violet-300" aria-hidden="true" />
             <span>
-              Privacy protection: Job ID aur phone match hone par hi details dikhti hain (5 galat try ke baad 5 min lockout).
+              Read-only tracking: sirf sahi Job ID aur mobile match par status, problem, delivery
+              date aur balance dikhta hai (15 min me 10 wrong attempts ke baad temporary block).
             </span>
           </p>
 
@@ -169,14 +171,13 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({ onNavigate }) => {
               <div>
                 <p className="font-mono text-xs text-violet-300">{result.jobCode}</p>
                 <h2 className="font-display text-2xl font-bold text-white mt-1">{result.shopName}</h2>
-                {!result.customerDataDeletedAt && result.itemType && (
-                  <p className="text-sm text-[#a1a1b0] mt-1">
-                    {result.itemType}
-                    {result.itemModel ? ` · ${result.itemModel}` : ''}
+                {!result.customerDataDeletedAt && result.maskedPhone && (
+                  <p className="font-mono text-xs text-[#9b9ba8] mt-1">
+                    Mobile: {result.maskedPhone}
                   </p>
                 )}
                 {!result.customerDataDeletedAt && result.problem && (
-                  <p className="text-xs text-[#9b9ba8] mt-1">{result.problem}</p>
+                  <p className="text-sm text-[#d4d4dc] mt-2 leading-relaxed">{result.problem}</p>
                 )}
               </div>
               <div className="text-right">
@@ -230,28 +231,16 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({ onNavigate }) => {
             </div>
 
             {!result.customerDataDeletedAt && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 border-t border-white/10 pt-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-white/10 pt-5">
                 <div>
                   <p className="text-xs text-[#9b9ba8]">Delivery Date</p>
                   <p className="font-mono text-sm font-medium text-white mt-1 tabular-nums">
                     {result.deliveryDate || '—'}
                   </p>
                 </div>
-                <div>
-                  <p className="text-xs text-[#9b9ba8]">Total Estimate</p>
-                  <p className="font-mono text-sm font-medium text-white mt-1 tabular-nums">
-                    {formatINR(result.finalCost ?? result.estimatedCost ?? 0)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs text-[#9b9ba8]">Advance Jama</p>
-                  <p className="font-mono text-sm font-medium text-emerald-300 mt-1 tabular-nums">
-                    {formatINR(result.advancePaid ?? 0)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs text-[#9b9ba8]">Baki Paisa</p>
-                  <p className="font-mono text-sm font-semibold text-violet-200 mt-1 tabular-nums">
+                <div className="sm:text-right">
+                  <p className="text-xs text-[#9b9ba8]">Balance Due (Baki Paisa)</p>
+                  <p className="font-mono text-lg font-bold text-violet-200 mt-1 tabular-nums">
                     {formatINR(result.balanceAmount ?? 0)}
                   </p>
                 </div>
